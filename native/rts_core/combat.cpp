@@ -768,8 +768,8 @@ void tick_combat(World& world, Navigator& navigator) {
         return;
     }
 
-    const auto vision_rows = vision_extent(snapshot);
     const auto lanes = static_cast<unsigned>(std::min<std::size_t>(navigator.workers_.count(), intents.size()));
+    const auto vision_rows = lanes == 1 ? std::array{0, snapshot.map.height} : vision_extent(snapshot);
     const auto& prepared_cache = std::as_const(navigator.cache_);
     const auto evaluate_move = [&](Intent& intent, const Entity& unit) {
         const auto destination_occupied = [&](Cell cell) {
@@ -788,26 +788,23 @@ void tick_combat(World& world, Navigator& navigator) {
     };
     {
         profiling::Scope workers(navigator.profile_, Phase::WorkersWall);
-        constexpr std::size_t chunk_size = 32;
-        const auto unit_chunks = (intents.size() + chunk_size - 1) / chunk_size;
-        const int sight_height = vision_rows[1] - vision_rows[0];
-        const int bands = std::min(static_cast<int>(lanes), std::max(1, sight_height));
-        const auto split_row = [&](int band) { return vision_rows[0] + sight_height * band / bands; };
-        const auto tasks = unit_chunks + static_cast<std::size_t>(bands);
-        std::atomic<std::size_t> next{0};
-        navigator.workers_.run_shared_queue(lanes, [&](unsigned, std::size_t, std::size_t) {
+        const auto chunk_size = lanes == 1 ? intents.size() : std::size_t{32};
+        const int height = vision_rows[1] - vision_rows[0];
+        const auto bands = std::min(lanes, static_cast<unsigned>(std::max(1, height)));
+        const auto split = [&](unsigned band) {
+            return vision_rows[0] + height * static_cast<int>(band) / static_cast<int>(bands);
+        };
+        // Each lane owns its sight rows, then shares the remaining planning.
+        // The first and last bands also clear visibility outside the occupied rows.
+        std::atomic<std::size_t> next_unit{0};
+        navigator.workers_.run(lanes, [&](unsigned lane, std::size_t, std::size_t) {
+            if (lane < bands) {
+                refresh_visible_rows(snapshot, vision, lane == 0 ? 0 : split(lane),
+                                     lane + 1 == bands ? snapshot.map.height : split(lane + 1));
+            }
             for (;;) {
-                const auto task = next.fetch_add(1, std::memory_order_relaxed);
-                if (task >= tasks) break;
-                if (task < static_cast<std::size_t>(bands)) {
-                    // A band owns whole rows for every house. Include the empty
-                    // margins so that sight lost since the last tick is cleared.
-                    const auto band = static_cast<int>(task);
-                    refresh_visible_rows(snapshot, vision, band == 0 ? 0 : split_row(band),
-                                         band + 1 == bands ? snapshot.map.height : split_row(band + 1));
-                    continue;
-                }
-                const auto begin = (task - static_cast<std::size_t>(bands)) * chunk_size;
+                const auto begin = next_unit.fetch_add(chunk_size, std::memory_order_relaxed);
+                if (begin >= intents.size()) break;
                 const auto end = std::min(intents.size(), begin + chunk_size);
                 for (auto i = begin; i < end; ++i) {
                     const auto& unit = snapshot.entities[i];
