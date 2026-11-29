@@ -4,6 +4,13 @@
 
 ## 2026-11-29
 
+### 上午班交接
+
+R36 RC17 继续供试玩。R37 V32 的建筑地基通行、建筑前后遮挡、采矿时钟、工厂出口和维修厂五组回归通过；齐射、炮塔、武器循环声、混音、建筑本体、时钟与读档、驻军联盟、吸收与供电、建筑图层、陆海维修十组检查也通过。千人前台另取五个真实显示帧，九次单位完全被遮住，共 222 个像素，均追到了实际覆盖它们的车辆、树木、炮弹或动画。整帧原版来源、每次刷新和全兵种 Windows 同条件对照仍由总协调跟进。[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+
+- 显示与多线程验证见 [像素归属 #197](https://github.com/lukecao7/yr-native-macos/pull/197)、[长跑 #199](https://github.com/lukecao7/yr-native-macos/pull/199)、[两版实屏 #205](https://github.com/lukecao7/yr-native-macos/pull/205)、[战局一致性 #206](https://github.com/lukecao7/yr-native-macos/pull/206) 和 [V32 复测 #207](https://github.com/lukecao7/yr-native-macos/pull/207)。
+- 单位行为与 Windows 对照见 [移动防空目标 #198](https://github.com/lukecao7/yr-native-macos/pull/198)、[坦克伤势与路线 #200](https://github.com/lukecao7/yr-native-macos/pull/200)、[默认时钟 #201](https://github.com/lukecao7/yr-native-macos/pull/201)、[矿车路点 #202](https://github.com/lukecao7/yr-native-macos/pull/202)、[碉堡步态 #203](https://github.com/lukecao7/yr-native-macos/pull/203) 和 [逐发间隔 #204](https://github.com/lukecao7/yr-native-macos/pull/204)。
+
 ### R37 三种线程配置的战局一致性
 
 - 针对改过开火间隔和目标选择的 V31，使用签名应用构建时的游戏、导航及模拟库，分别以 1、4、8 个线程重复运行三个场景。普通付费开局逐步核对 7,201 个状态，原版战场和纵队交战各核对 3,601 个。三种配置在全部 14,403 个状态上逐字节一致，包含每场开局的第零步。
