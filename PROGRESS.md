@@ -6,8 +6,8 @@
 
 ### 单位变形后的存读档
 
-- V59 修复了车辆变形或基地车展开后可能无法读取刚保存的对局。现在单位换型时会同时更新车身状态记录。两种操作均通过保存、读回和继续推进的检查，读回的数据逐字节一致。
-- 同一签名版本还完成了三种场景的线程对照。1、4、8 线程在全部 14,403 个状态点一致。[本次复核 #225](https://github.com/lukecao7/yr-native-macos/pull/225) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+- V59 修复了车辆变形或基地车展开后可能无法读取刚保存的对局。现在单位换型时会同时更新车身状态记录。两种操作都已用修复后的版本保存、读回，再次保存的 GAME 数据与第一次逐字节一致。
+- 同一签名版本还完成了三种场景的线程对照。1、4、8 线程在全部 14,403 个状态点一致。[原修复记录 #225](https://github.com/lukecao7/yr-native-macos/pull/225) · [本次复核 #226](https://github.com/lukecao7/yr-native-macos/pull/226) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 同一签名版本的两轮 305 秒前台显示
 
