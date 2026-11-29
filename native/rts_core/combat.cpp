@@ -768,8 +768,8 @@ void tick_combat(World& world, Navigator& navigator) {
         return;
     }
 
-    const auto vision_rows = vision_extent(snapshot);
     const auto lanes = static_cast<unsigned>(std::min<std::size_t>(navigator.workers_.count(), intents.size()));
+    const auto vision_rows = lanes == 1 ? std::array{0, snapshot.map.height} : vision_extent(snapshot);
     const auto& prepared_cache = std::as_const(navigator.cache_);
     const auto evaluate_move = [&](Intent& intent, const Entity& unit) {
         const auto destination_occupied = [&](Cell cell) {
@@ -788,21 +788,31 @@ void tick_combat(World& world, Navigator& navigator) {
     };
     {
         profiling::Scope workers(navigator.profile_, Phase::WorkersWall);
-        navigator.workers_.run(intents.size(), [&](unsigned lane, std::size_t begin, std::size_t end) {
-            for (std::size_t i = begin; i < end; ++i) {
-                const auto& unit = snapshot.entities[i];
-                auto& intent = intents[i];
-                intent = plan_unit(snapshot, grid, navigator.spatial_, unit, occupied, navigator);
-                if (intent.goals.count) evaluate_move(intent, unit);
+        const auto chunk_size = lanes == 1 ? intents.size() : std::size_t{32};
+        const int height = vision_rows[1] - vision_rows[0];
+        const auto bands = std::min(lanes, static_cast<unsigned>(std::max(1, height)));
+        const auto split = [&](unsigned band) {
+            return vision_rows[0] + height * static_cast<int>(band) / static_cast<int>(bands);
+        };
+        // Each lane owns its sight rows, then shares the remaining planning.
+        // The first and last bands also clear visibility outside the occupied rows.
+        std::atomic<std::size_t> next_unit{0};
+        navigator.workers_.run(lanes, [&](unsigned lane, std::size_t, std::size_t) {
+            if (lane < bands) {
+                refresh_visible_rows(snapshot, vision, lane == 0 ? 0 : split(lane),
+                                     lane + 1 == bands ? snapshot.map.height : split(lane + 1));
             }
-            // Split the region that contains visibility, then clear and fill
-            // disjoint row ranges. Outside rows belong to the end lanes.
-            const auto split = [&](unsigned index) {
-                return vision_rows[0] + (vision_rows[1] - vision_rows[0]) *
-                           static_cast<int>(index) / static_cast<int>(lanes);
-            };
-            refresh_visible_rows(snapshot, vision, lane ? split(lane) : 0,
-                                 lane + 1 == lanes ? snapshot.map.height : split(lane + 1));
+            for (;;) {
+                const auto begin = next_unit.fetch_add(chunk_size, std::memory_order_relaxed);
+                if (begin >= intents.size()) break;
+                const auto end = std::min(intents.size(), begin + chunk_size);
+                for (auto i = begin; i < end; ++i) {
+                    const auto& unit = snapshot.entities[i];
+                    auto& intent = intents[i];
+                    intent = plan_unit(snapshot, grid, navigator.spatial_, unit, occupied, navigator);
+                    if (intent.goals.count) evaluate_move(intent, unit);
+                }
+            }
         });
     }
     {
