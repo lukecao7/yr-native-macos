@@ -10,7 +10,7 @@
 
 目前有 8 种单位通过各自的十格路线。其余兵种、其他地形和全兵种逐发攻速仍在核对，正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #229](https://github.com/lukecao7/yr-native-macos/pull/229) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 爱国者导弹击落移动目标后的停火和声音
 
