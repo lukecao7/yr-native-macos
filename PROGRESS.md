@@ -10,7 +10,7 @@
 
 起点在两种灯光范围之外，128 个蓝色采样位置的颜色全部相同。终点原本位于灯光范围内，缩小半径后，62 个采样位置中有 42 个改变，且都恢复为起点调色对应的颜色。这给 Mac 车体渲染提供了可重复检查的原版差异。其余颜色、整车遮挡和整帧来源仍待验证。R36 RC17 继续作为正式试玩版。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #227](https://github.com/lukecao7/yr-native-macos/pull/227) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 单位变形后的存读档
 
