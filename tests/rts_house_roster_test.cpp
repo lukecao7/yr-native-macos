@@ -93,6 +93,8 @@ void check_mobile_owners(const Rules& rules, std::size_t houses) {
     };
     const Cell empty{0, 0};
     for (const auto invalid : {static_cast<Side>(houses), static_cast<Side>(255)}) {
+        require(!moves.claim(empty, 0, invalid) && moves.at(empty) == -1,
+                "An inactive house leaves the whole cell available for another move.");
         bad.side = invalid;
         require(rejected(bad), "Navigation rejects a foot claim from any inactive or invalid house.");
         auto inactive = *world.find(tails.front().owner);
@@ -108,6 +110,14 @@ void check_mobile_owners(const Rules& rules, std::size_t houses) {
     require(rejected(bad) && !SubcellOccupancy{}.reserve(bad.subcell, bad.side) &&
             !moves.claim_subcell(empty, 0, invalid_foot, {}),
             "A valid house cannot reserve or commit an out-of-range foot position.");
+    const auto last_house = static_cast<Side>(houses - 1);
+    const auto* vehicle = world.find(world.side(last_house).selected.front());
+    const auto vehicle_index = static_cast<int>(vehicle - world.entities.data());
+    const auto* foot = world.find(tails.back().owner);
+    const auto foot_index = static_cast<int>(foot - world.entities.data());
+    require(vehicle->subcell == whole_cell && moves.claim(empty, vehicle_index, last_house) &&
+            moves.at(empty) == vehicle_index && !moves.claim_subcell(empty, foot_index, *foot, {}),
+            "An active house can claim the whole cell after a rejected claim, blocking later foot movement.");
     require(std::popcount(nav.prepared_slots(tails.front().cell).slots) == 2,
             "Rejected rows preserve the last successfully published body and tail.");
     nav.set_transient_occupancy({});

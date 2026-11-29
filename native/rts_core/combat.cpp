@@ -392,7 +392,7 @@ void commit_intents(World& world, const std::vector<Intent>& intents,
             if (diagonal.cell >= 0 &&
                 (committed_diagonals[diagonal.cell] & (1U << (diagonal.direction ^ 1U)))) continue;
             if (unit.subcell == whole_cell) {
-                if (!spatial.claim(step, static_cast<int>(i))) continue;
+                if (!spatial.claim(step, static_cast<int>(i), unit.side)) continue;
             } else {
                 auto slot = spatial.claim_subcell(step, static_cast<int>(i), unit, navigator.prepared_slots(step));
                 if (!slot) continue;
