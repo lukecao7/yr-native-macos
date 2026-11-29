@@ -10,7 +10,7 @@ Windows 1.001 和签名 Mac V63 使用同一张地图，让满血狂风坦克沿
 
 已有 9 种单位在各自的十格路线通过 2% 门槛。同批多功能步兵车的 971 个采样也能连续追踪车身，但其用时误差上界为 3.72%，仍待核对。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #231](https://github.com/lukecao7/yr-native-macos/pull/231) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 同一张地图上的默认逻辑钟通过对照
 
