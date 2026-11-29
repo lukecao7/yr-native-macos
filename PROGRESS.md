@@ -10,7 +10,7 @@
 
 Windows 的两份普通存档相差 949 个逻辑步，原版计时为 45.552 秒。Mac 在前台采集 14 次实局读数，共推进 937 步，用时 45.015 秒。计入两端的计时边界，Windows 每步为 47.983～48.017 毫秒，Mac 每步为 47.990～48.093 毫秒，误差上界为 0.228%，通过该设置的 2% 门槛。逐兵种全程移速和逐发攻速继续按各自实测结果登记，正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #230](https://github.com/lukecao7/yr-native-macos/pull/230) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 光棱坦克通过十格公路全程移速对照
 
