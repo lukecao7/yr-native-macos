@@ -7,7 +7,7 @@
 ### 千人默认前台仍有空刷新和遮挡
 
 - 签名 Mac 候选 V57 在默认前台跑了 305.013 秒。独立记录的 18,301 次物理刷新中，18,289 次有对应的新呈现，余下 12 次没有匹配到新呈现。共有 3,674 次能辨认全部 1,200 个单位，最少的一帧能辨认 1,189 个，整帧通过原版来源核验的呈现为 0 次。R36 RC17 继续作为正式试玩版。
-- 总协调继续在 [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10) 跟进空刷新、单位遮挡及原版绘制来源。本次轮换另完成了公路移速与步兵射击对照。[犀牛坦克和工程师移速 #217](https://github.com/lukecao7/yr-native-macos/pull/217) · [美国大兵和动员兵射击间隔 #218](https://github.com/lukecao7/yr-native-macos/pull/218)
+- 总协调继续在 [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10) 跟进空刷新、单位遮挡及原版绘制来源。本次轮换另完成了公路移速与步兵射击对照。[犀牛坦克和工程师移速 #217](https://github.com/lukecao7/yr-native-macos/pull/217) · [美国大兵和动员兵射击间隔 #218](https://github.com/lukecao7/yr-native-macos/pull/218) · [默认画面实测 #219](https://github.com/lukecao7/yr-native-macos/pull/219)
 
 ### 美国大兵和动员兵的逐发间隔
 
