@@ -10,7 +10,7 @@
 
 目标死亡后，对局又推进了 211 个逻辑步，完整发射记录中没有这座炮塔的新发射。最后一发的尾音延续约 0.70 秒，随后连续 215 个设备缓冲没有该音效，观察到死亡后约 3 秒。本次复核覆盖这座炮塔和这次交战。当前正式试玩版仍是 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #228](https://github.com/lukecao7/yr-native-macos/pull/228) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 地图灯光如何改变车体颜色
 
