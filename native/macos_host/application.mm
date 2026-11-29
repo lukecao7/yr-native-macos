@@ -1080,14 +1080,20 @@ int main(int argc, char** argv) {
                 [[CoastalStartupDelegate alloc] initWithAttempt:attemptStartup];
             application.delegate = startup;
             [startup scheduleAttempt:0];
-            [application run];
-            if (stressActivity) [NSProcessInfo.processInfo endActivity:stressActivity];
-            application.delegate = nil;
+            std::optional<host::MetalMetrics> metal;
+            @try {
+                [application run];
+                if (delegate) {
+                    metal = [delegate finishPresentation];
+                    [delegate writeSchedulingMetrics];
+                }
+            } @finally {
+                if (stressActivity) [NSProcessInfo.processInfo endActivity:stressActivity];
+                application.delegate = nil;
+                [delegate detach];
+            }
             if (!delegate) return status;
             const auto viewport = session->viewport();
-            const auto metal = [delegate finishPresentation];
-            [delegate writeSchedulingMetrics];
-            [delegate detach];
             const auto metrics = [delegate metrics];
             session.reset();
             write_metrics(metrics, viewport, metal);
