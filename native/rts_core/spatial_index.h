@@ -10,7 +10,7 @@ class SpatialIndex {
 public:
     void rebuild(const World& world);
     int at(Cell cell) const noexcept; // Entity vector index, or -1.
-    bool claim(Cell cell, int entity_index); // Owner-only, after shared readers join.
+    bool claim(Cell cell, int entity_index, Side side); // Owner-only, after shared readers join.
     std::optional<std::uint8_t> claim_subcell(Cell cell, int entity_index, const Entity& unit,
                                               SubcellOccupancy prepared);
     const Entity* nearest_enemy(const World& world, const Entity& from, int radius) const noexcept;

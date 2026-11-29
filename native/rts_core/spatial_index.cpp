@@ -49,13 +49,14 @@ int SpatialIndex::at(Cell cell) const noexcept {
     return occupants_[cell.y * width_ + cell.x];
 }
 
-bool SpatialIndex::claim(Cell cell, int entity_index) {
+bool SpatialIndex::claim(Cell cell, int entity_index, Side side) {
+    if (side_index(side) >= house_count_) return false;
     if (cell.x < 0 || cell.y < 0 || cell.x >= width_ || cell.y >= height_) return false;
     const int index = cell.y * width_ + cell.x;
     if (occupants_[index] != -1) return false;
     occupied_cells_.push_back(index);
     occupants_[index] = entity_index;
-    new_claims_[index].add(whole_cell, Side::Blue);
+    new_claims_[index].add(whole_cell, side);
     return true;
 }
 
