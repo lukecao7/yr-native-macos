@@ -10,7 +10,7 @@
 
 296 次未呈现新画面的刷新中，289 次收到显示更新时还没有可用的新画面。总协调继续在试玩任务中跟进出帧耗时和单位绘制来源。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #238](https://github.com/lukecao7/yr-native-macos/pull/238) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### R37 本轮显示验收与试玩状态
 
