@@ -10,7 +10,7 @@
 
 再将建筑移到路中，两端的车辆都绕开了占用格。一次移动指令下，Windows 比 Mac 早一格回到原行，停车朝向也不同。用普通移动指令对齐终点朝向，并把鼠标移至同一侧栏位置后，路前、路后的 978 和 604 个车身像素在有无建筑时分别完全相同，Windows 同位置的车辆像素变化也一致。两端绕行轨迹仍待修正。正式试玩为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #242](https://github.com/lukecao7/yr-native-macos/pull/242) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 修复防空炮停声后整场静音的问题
 
