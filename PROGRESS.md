@@ -10,7 +10,7 @@
 
 另一处中断发生在炮塔刚开始瞄准时。将瞄准和实际发射分开后，1,200 单位对局的首帧有 265 辆车保留完整车身姿态，上一版为 18 辆。这一帧共绘制 707 辆车。对照的三个逻辑步里，两版单位位置、生命值和射击、命中、击毁计数一致，截图分别有 7、145、75 个像素不同。第 25 步累计击毁 64 次，当时绘制的 727 辆车中仅 53 辆仍能追溯完整姿态。开火、受击和持续绘制仍在验收，正式试玩维持 R36 RC17。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #257](https://github.com/lukecao7/yr-native-macos/pull/257) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### Windows 地面对象按什么顺序绘制
 
