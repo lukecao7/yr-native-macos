@@ -10,7 +10,7 @@
 
 用此前保存的两段 Windows 原版全程录像与 V78 的实际车身画面复核，武装采矿车 HARV 全程车速和用时误差上界均低于 0.62%。超时空采矿车 CMIN 中途同一段 26 步仍然都走了 409 个游戏距离单位，全程速度误差上界从 3.19% 收窄到 2.63%，仍超过 2% 的验收线。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #249](https://github.com/lukecao7/yr-native-macos/pull/249) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 地图预置坦克的炮塔初始方向
 
