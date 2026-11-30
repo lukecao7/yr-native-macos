@@ -10,7 +10,7 @@ Windows 原版中，同一名满血美国大兵从街面步行进入旅馆，再
 
 签名 Mac V75 在普通遭遇战花费 200 游戏资金训练美国大兵。实际显示的进楼和出楼过程分别记录了 94 和 24 个带有本人像素的移动画面，能辨出 12 个和 6 个步态帧。旅馆从满血空楼到满血驻军、受损驻军，再到受损空楼，依次使用原版外观帧 0、2、3、1。原版对局保持满血，受损外观在 Mac 普通对局中通过。正式试玩仍是 R36 RC17，R37 整体验收继续由 #10 的总协调负责。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #246](https://github.com/lukecao7/yr-native-macos/pull/246) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 驱逐舰在十格直水道上的航迹
 
