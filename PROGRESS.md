@@ -12,7 +12,7 @@
 
 本次验证限于原地警戒。运动和受冲击时的姿态、整帧绘制和共享缓存继续由 #10 跟进。正式试玩仍为 R36 RC17。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #253](https://github.com/lukecao7/yr-native-macos/pull/253) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 静止坦克炮塔的逐步朝向
 
