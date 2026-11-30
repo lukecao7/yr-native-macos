@@ -10,7 +10,7 @@
 
 本次验证了开场。连续 45 秒内，完整原版来源帧仍为 0。总协调继续跟进运行中的姿态、颜色与最终绘制顺序。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #239](https://github.com/lukecao7/yr-native-macos/pull/239) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 1,200 单位对局的整帧显示复核
 
