@@ -10,7 +10,7 @@
 
 此前 V77 把这种固定翼飞机的爬升速度取自火箭飞行兵的参数，每步只升高 5 个单位。V79 改用原版固定翼上升分支，前台实测每步升高 20，与原版相符。Windows 样本从地图上的停放点起飞，Mac 样本从机场起飞。Mac 仍在达到巡航高度后才开始水平移动，起飞曲线和全程飞行误差仍待核对。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #250](https://github.com/lukecao7/yr-native-macos/pull/250) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 两种矿车连续驶过十格的速度
 
