@@ -12,7 +12,7 @@
 
 车身、阴影和整帧绘制仍有独立缺项。当前正式试玩为 R36 RC17。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #252](https://github.com/lukecao7/yr-native-macos/pull/252) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 北京时间 11 月 30 日下午班交接
 
