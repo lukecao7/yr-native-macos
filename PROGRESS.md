@@ -12,7 +12,7 @@
 
 本班在 V86 收工。恢复后由项目总协调在 #10 接续 R37 整帧与移动验收，再复核 R38 桥面、水面和立体声，以及 R39 全部 123 张地图和 1、4、8 线程的一致性。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #258](https://github.com/lukecao7/yr-native-macos/pull/258) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 区分坦克瞄准和实际开火对车身的影响
 
