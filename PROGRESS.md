@@ -10,7 +10,7 @@
 
 V65 会在同一批绘制工作里复用相同车辆姿态的准备结果。这次证据覆盖七个取样时点。它的默认前台 305 秒实测仍有 4 次物理刷新没有对应的新呈现，整帧通过原版来源核验的次数为 0。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #233](https://github.com/lukecao7/yr-native-macos/pull/233) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 动员兵对同一坦克的四段逐发间隔
 
