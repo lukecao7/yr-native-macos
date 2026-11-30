@@ -10,7 +10,7 @@
 
 V74 把斜向和直向格的航程看作相同，船横跨三行，实际航程为 2,984.15 个游戏距离单位。V75 按行进距离选择水路，保留障碍和转角检查，实际航程降为 2,560，全程保持同一行。此项完成了航迹核对，全程可见航速另行验证。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #245](https://github.com/lukecao7/yr-native-macos/pull/245) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 两种矿车的十格行驶时间
 
