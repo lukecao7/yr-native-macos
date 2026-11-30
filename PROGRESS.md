@@ -12,7 +12,7 @@
 
 这次对上了驻军与撤离的玩法。录像中撤离片段可辨认两种原版走路姿势，进入片段还缺少连续可辨的步态证据。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #235](https://github.com/lukecao7/yr-native-macos/pull/235) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 磁暴步兵通过十格公路全程移速对照
 
