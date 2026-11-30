@@ -10,7 +10,7 @@
 
 另用 Windows 同一架飞机的地面存档作为起点，把签名候选的起飞实现与两个空中存档逐项对照。两个存档相隔 23 步，三维坐标、两个朝向值、转向计时和油门均吻合。首个起飞逻辑步据存档高度与爬升量推算。这次前台实购和存档对照走了两条不同航线，尚待验证来回完整航程。正式试玩仍为 R36 RC17。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #254](https://github.com/lukecao7/yr-native-macos/pull/254) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 静止坦克的车身和阴影
 
