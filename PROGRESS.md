@@ -10,7 +10,7 @@
 
 最近一次完整的 305 秒实测仍有 0 个完整原版来源帧。三辆预置坦克出生时的车身与炮塔方向已核对，同场连续九帧显示，三辆在第一个逻辑步就同时缺少炮塔方向及车身和阴影姿态的来源。下一班总协调在试玩任务 #10 接续这项工作，并跟进超时空采矿车与两种快车的全程误差、固定翼起飞曲线和五项体验的独立终审。R37、R38、R39 均待封箱。[305 秒实测 #238](https://github.com/lukecao7/yr-native-macos/pull/238) · [出生朝向 #248](https://github.com/lukecao7/yr-native-macos/pull/248)
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #251](https://github.com/lukecao7/yr-native-macos/pull/251) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 固定翼飞机起飞的爬升速度
 
