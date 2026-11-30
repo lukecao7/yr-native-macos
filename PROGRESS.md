@@ -10,7 +10,7 @@
 
 同一辆履带车在同一格心停稳后，对齐车身、炮塔与 520 个可见车身坐标。与缩短灯距的对照组相比，低、中、高三档的车身颜色响应误差均下降。低档先前偏大，本轮平均最大通道误差从 4.13 降至 2.21。最终车身仍有颜色差异，整帧来源验收继续。正式试玩为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #243](https://github.com/lukecao7/yr-native-macos/pull/243) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 车辆经过迈阿密建筑的遮挡与绕行
 
