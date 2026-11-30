@@ -10,7 +10,7 @@
 
 Windows 录像的 965 个采样都重新核对过。每个采样都在整条路上用原版人物图案独立搜索，不使用上一个画面的人物坐标，得到的位置与首次追踪逐帧相同。Mac 的 1,501 幅受检画面各留下了至少 286 个属于该士兵的像素。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #234](https://github.com/lukecao7/yr-native-macos/pull/234) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 同一场千人对局的七幅签名画面对照
 
