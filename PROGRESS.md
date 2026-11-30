@@ -10,7 +10,7 @@
 
 超时空矿车 CMIN 的 Windows 用时为 10.552–10.583 秒，Mac V72 为 10.257–10.306 秒，速度误差上界为 3.19%，仍需修正。1,305 个原版画面样本已核对；此前通过的中段 26 步距离和两端停稳位置继续保留。两案均用同字节地图、相同默认时钟和一次普通移动指令。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #244](https://github.com/lukecao7/yr-native-macos/pull/244) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 车辆在同一盏灯下的明度
 
