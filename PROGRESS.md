@@ -10,7 +10,7 @@
 
 原版在对象加入时按各自的比较值插入，同值对象保留先后。正常逻辑步只从前往后比较一遍相邻对象。按各类对象实际采用的坐标与偏移复算，这份存档的 366 对相邻对象中，261 对同值，其余全部递增。画面还会按可见性筛掉一部分对象。Mac 的完整绘制顺序、地图上静止车辆和共享缓存仍在对照。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #256](https://github.com/lukecao7/yr-native-macos/pull/256) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 坦克开动后的车身和阴影
 
