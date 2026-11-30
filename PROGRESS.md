@@ -10,7 +10,7 @@
 
 V77 让地图预置车辆走与实际放置方向相连的初始化路径。首帧三辆车的炮塔方向都与原版存档一致。同一视角逐车检查，两版均有实际可见车身，所抽查的坦克画面像素相同。到第 4 个逻辑步，三个炮塔的连续更新来源仍有缺口。这项修复只覆盖出生时刻，完整原版来源帧仍待验证。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #248](https://github.com/lukecao7/yr-native-macos/pull/248) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 驱逐舰全程航速与中途读档
 
