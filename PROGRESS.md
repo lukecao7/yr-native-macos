@@ -10,7 +10,7 @@
 
 签名候选 V72 的普通对局中，防空炮五次命中移动飞兵，从 125 点生命扣到零。设备最后一个含循环枪声的缓冲在击杀后 11.49 毫秒内返回，低于该档位的 16 毫秒逻辑步。应用实录有 40 个片段匹配原版声音，击杀后的三秒对照段没有达到匹配阈值。后续签名构建已使用本次公开的同一份函数。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次修复 #241](https://github.com/lukecao7/yr-native-macos/pull/241) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 超时空矿车在空地等候指令
 
