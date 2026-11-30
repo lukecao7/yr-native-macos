@@ -4,6 +4,14 @@
 
 ## 2026-11-30
 
+### 北京时间 11 月 30 日下午班交接
+
+正式试玩继续使用 R36 RC17。下午班已合并移动防空实战与设备停音、建筑遮挡和车辆灯光、驻军步态、海陆空代表移动实测。驱逐舰十格全程误差上界 0.56%，武装采矿车 0.62%。固定翼飞机的爬升速度已与原版实测吻合，水平起飞曲线仍不同。[移动防空 #241](https://github.com/lukecao7/yr-native-macos/pull/241) · [建筑遮挡 #242](https://github.com/lukecao7/yr-native-macos/pull/242) · [灯光 #243](https://github.com/lukecao7/yr-native-macos/pull/243) · [驻军 #246](https://github.com/lukecao7/yr-native-macos/pull/246) · [驱逐舰 #247](https://github.com/lukecao7/yr-native-macos/pull/247) · [矿车 #249](https://github.com/lukecao7/yr-native-macos/pull/249) · [固定翼 #250](https://github.com/lukecao7/yr-native-macos/pull/250)
+
+最近一次完整的 305 秒实测仍有 0 个完整原版来源帧。三辆预置坦克出生时的车身与炮塔方向已核对，同场连续九帧显示，三辆在第一个逻辑步就同时缺少炮塔方向及车身和阴影姿态的来源。下一班总协调在试玩任务 #10 接续这项工作，并跟进超时空采矿车与两种快车的全程误差、固定翼起飞曲线和五项体验的独立终审。R37、R38、R39 均待封箱。[305 秒实测 #238](https://github.com/lukecao7/yr-native-macos/pull/238) · [出生朝向 #248](https://github.com/lukecao7/yr-native-macos/pull/248)
+
+[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+
 ### 固定翼飞机起飞的爬升速度
 
 原版里，同一架满血入侵者在飞行中的 23 个逻辑步升高 460 个游戏距离单位，水平方向也同时移动。签名 Mac 的两次普通对局都实际花费 1,000 建造空指部，再花费 1,200 生产飞机，随后通过地面移动指令起飞并抵达目标格。
