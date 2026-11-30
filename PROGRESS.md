@@ -4,6 +4,16 @@
 
 ## 2026-11-30
 
+### 静止坦克炮塔的逐步朝向
+
+同一张遭遇战地图上，三辆灰熊均在原地警戒。Windows 存档显示三车没有目标或目的地，炮塔分别朝向地图指定的 0、64、160。旧 Mac 候选能在出生时读出这三个朝向，第一个逻辑步就丢失了来源。
+
+签名候选已接入普通静止炮塔的每步更新。同相机连续九次绘制中，三车的 27 个炮塔记录均与 Windows 存档吻合。逐车取样的局部画面与旧候选相同。用鼠标命令其中一辆移动后，该车在第 7 步已实际发生位移，并退出静止分支。其余两车继续保留各自朝向。
+
+车身、阴影和整帧绘制仍有独立缺项。当前正式试玩为 R36 RC17。
+
+[本次复核 #252](https://github.com/lukecao7/yr-native-macos/pull/252) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+
 ### 北京时间 11 月 30 日下午班交接
 
 正式试玩继续使用 R36 RC17。下午班已合并移动防空实战与设备停音、建筑遮挡和车辆灯光、驻军步态、海陆空代表移动实测。驱逐舰十格全程误差上界 0.56%，武装采矿车 0.62%。固定翼飞机的爬升速度已与原版实测吻合，水平起飞曲线仍不同。[移动防空 #241](https://github.com/lukecao7/yr-native-macos/pull/241) · [建筑遮挡 #242](https://github.com/lukecao7/yr-native-macos/pull/242) · [灯光 #243](https://github.com/lukecao7/yr-native-macos/pull/243) · [驻军 #246](https://github.com/lukecao7/yr-native-macos/pull/246) · [驱逐舰 #247](https://github.com/lukecao7/yr-native-macos/pull/247) · [矿车 #249](https://github.com/lukecao7/yr-native-macos/pull/249) · [固定翼 #250](https://github.com/lukecao7/yr-native-macos/pull/250)
