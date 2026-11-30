@@ -10,7 +10,7 @@
 
 第 20 个逻辑步，灰熊开始斜向行驶，预约范围包含一辆友车所在的格子。候选从这里退出当前已验证的空地分支。1,200 单位场景的首帧还有 707 辆车通过兼容路径计算姿态。正式试玩维持 R36 RC17。
 
-[后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #255](https://github.com/lukecao7/yr-native-macos/pull/255) · [后续验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 入侵者在起飞爬升时转向和前进
 
