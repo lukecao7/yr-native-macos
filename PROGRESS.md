@@ -10,7 +10,7 @@
 
 两端沿同一条十格平路行驶，在同一格心停稳。从完全相同的中段位置起算，26 个逻辑步都走了 409 个内部距离单位。整段画面从起步到停稳的耗时仍待 Windows 录像核对。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #240](https://github.com/lukecao7/yr-native-macos/pull/240) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 车辆开场姿态进入实际绘制
 
