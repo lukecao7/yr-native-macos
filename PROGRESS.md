@@ -10,7 +10,7 @@
 
 签名 Mac V63 的同类射手实际开火 27 次，目标生命从 400 降至 319。按上一发的冷却时长配对后，Windows 的上述四段与 Mac 全部吻合，覆盖了 25、26、27 三种冷却时长。全兵种逐发攻速仍待逐项核对。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #232](https://github.com/lukecao7/yr-native-macos/pull/232) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 狂风坦克通过十格公路全程移速对照
 
