@@ -10,7 +10,7 @@
 
 V75 修正了航线，但船仍以固定速度行驶，全程用时误差上界为 18.73%。V76 按船当前速度逐步加速，并在相邻的直行段之间保留行进余量。签名版在航行中通过暂停菜单存档、读档，两次航行在 101 个共同逻辑步上的位置和朝向逐一相同，最终停在同一格。此轮覆盖一艘驱逐舰的直水道航行。正式试玩仍为 R36 RC17。
 
-[试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+[本次复核 #247](https://github.com/lukecao7/yr-native-macos/pull/247) · [试玩任务 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
 
 ### 步兵进出迈阿密旅馆的步态和建筑外观
 
