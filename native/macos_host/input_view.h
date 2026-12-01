@@ -8,6 +8,7 @@
 // Converts AppKit events to viewport pixels with a top-left origin.
 @interface CoastalInputView : NSView
 - (instancetype)initWithFrame:(NSRect)rect session:(coastal::macos_host::Session*)session;
+- (coastal::macos_host::Viewport)inputViewport;
 - (void)refreshPointerPosition;
 - (void)syncFrameCursor;
 - (void)setGameInputSuspended:(BOOL)suspended;

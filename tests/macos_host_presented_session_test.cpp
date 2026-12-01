@@ -326,6 +326,54 @@ void camera_clock_belongs_to_the_default_presented_session() {
     }
     throw std::runtime_error("the public frame owner did not reset its camera clock after resume");
 }
+void dynamic_viewport_resize_tracks_fifo(){
+    class ResizingSession final : public host::Session {
+    public:
+        host::Viewport viewport() const noexcept override { return vp_; }
+        host::FrameClock::duration frame_interval() const noexcept override { return 1ms; }
+        bool supports_shared_frames() const noexcept override { return true; }
+        void set_display_metrics(std::uint32_t bw, std::uint32_t bh, double) noexcept override {
+            if (bw >= 3840 && bh >= 2160) vp_ = {1920, 1080};
+        }
+        std::optional<host::Frame> advance_frame() override { return std::nullopt; }
+        std::optional<host::Frame> advance_frame_into(std::span<std::uint8_t> target) override {
+            const std::size_t need = std::size_t(vp_.width) * vp_.height * 4;
+            if (target.size() != need) return std::nullopt;
+            std::fill(target.begin(), target.end(), static_cast<std::uint8_t>(index_ & 0xff));
+            return host::Frame{{index_++, 1, true}, target, {}, nullptr, vp_};
+        }
+        void pointer_event(host::PointerEvent) noexcept override {}
+    private:
+        host::Viewport vp_{800, 600};
+        std::uint64_t index_ = 0;
+    };
+    auto session = host::make_presented_session(std::make_unique<ResizingSession>(), host::ProducerPacing::WallClockBackpressure);
+    require(session->viewport() == host::Viewport{800, 600}, "initial viewport should be 800x600");
+    std::vector<std::uint8_t> buf800(800 * 600 * 4);
+    const auto deadline1 = host::FrameClock::now() + 2s;
+    std::optional<host::Frame> first;
+    while (!first && host::FrameClock::now() < deadline1) {
+        first = session->advance_frame_into(buf800);
+        if (!first) std::this_thread::sleep_for(1ms);
+    }
+    require(first.has_value() && first->viewport == host::Viewport{800, 600}, "first frame should deliver at 800x600");
+    session->set_display_metrics(3840, 2160, 2.0);
+    const auto deadline2 = host::FrameClock::now() + 2s;
+    std::optional<host::Frame> resized;
+    std::vector<std::uint8_t> buf;
+    while (!resized && host::FrameClock::now() < deadline2) {
+        const auto next_vp = session->next_frame_viewport();
+        buf.resize(std::size_t(next_vp.width) * next_vp.height * 4);
+        auto candidate = session->advance_frame_into(buf);
+        if (candidate && candidate->viewport == host::Viewport{1920, 1080}) {
+            resized = std::move(candidate);
+            break;
+        }
+        if (!candidate) std::this_thread::sleep_for(1ms);
+    }
+    require(resized.has_value() && session->viewport() == host::Viewport{1920, 1080},
+            "presented session should propagate dynamic viewport resize through FIFO");
+}
 void diagnostic_failure(){
     auto session=host::make_presented_session(std::make_unique<Fake>(std::make_shared<Control>()));
     BrokenOutput broken;
@@ -339,7 +387,8 @@ int main(){try{
     immutable_frames_and_inputs();borrowed_target_frames();producer_error();
     elapsed_time_belongs_to_the_producer();wall_clock_backpressure();empty_wall_clock_session_waits_for_input();
     display_camera_samples_follow_fifo_slots();camera_clock_belongs_to_the_default_presented_session();
-    revoked_handler_does_not_receive_a_later_publication();queued_ready_notifications_do_not_retain_a_closed_host();diagnostic_failure();
+    revoked_handler_does_not_receive_a_later_publication();queued_ready_notifications_do_not_retain_a_closed_host();
+    dynamic_viewport_resize_tracks_fifo();diagnostic_failure();
     std::cout<<"MAC_HOST_PRESENTED_SESSION_PASS nonblocking=true immutablePixels=true immutableScene=true inputsOwned=true sequential=true cleanJoin=true borrowedTarget=true cachedTerrain=true forwardedError=true diagnosticNoThrow=true wallFifo=true emptyWait=true inputWake=true readyNotification=true handlerRevoked=true lateHostCallbackSafe=true cameraFifoClock=true\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

@@ -174,9 +174,13 @@ NSPoint quartz_point(NSPoint point) noexcept {
            ![self systemPointerButtonDown];
 }
 
+- (host::Viewport)inputViewport {
+    return _session ? _session->viewport() : host::Viewport{0, 0};
+}
+
 - (void)validateEdgeWarpInBounds:(NSRect)bounds {
     if (!_edgeWarp) return;
-    const auto viewport = _session->viewport();
+    const auto viewport = [self inputViewport];
     if (NSIsEmptyRect(bounds) || ![self canRecoverConstrainedPointer] ||
         !NSEqualRects(bounds, _edgeWarp->bounds) ||
         viewport.width != _edgeWarp->viewport.width || viewport.height != _edgeWarp->viewport.height)
@@ -191,7 +195,7 @@ NSPoint quartz_point(NSPoint point) noexcept {
         const NSPoint inward = NSMakePoint(
             origin.x < NSMinX(bounds) ? 1 : origin.x >= NSMaxX(bounds) ? -1 : 0,
             origin.y < NSMinY(bounds) ? 1 : origin.y >= NSMaxY(bounds) ? -1 : 0);
-        _edgeWarp = EdgeWarp{bounds, _session->viewport(), target, inward, timestamp};
+        _edgeWarp = EdgeWarp{bounds, [self inputViewport], target, inward, timestamp};
     }
     return YES;
 }
@@ -295,7 +299,7 @@ NSPoint quartz_point(NSPoint point) noexcept {
     if (NSIsEmptyRect(bounds)) return NO;
 
     const NSPoint point = [self convertPoint:location fromView:nil];
-    const auto viewport = _session->viewport();
+    const auto viewport = [self inputViewport];
     const CGFloat y = self.isFlipped ? point.y - NSMinY(bounds) : NSMaxY(bounds) - point.y;
     *position = NSMakePoint((point.x - NSMinX(bounds)) * viewport.width / NSWidth(bounds),
                             y * viewport.height / NSHeight(bounds));
@@ -325,7 +329,7 @@ NSPoint quartz_point(NSPoint point) noexcept {
                          modifiers:(NSEventModifierFlags)modifiers {
     NSPoint point;
     if (![self viewportPointForLocation:[self.window convertPointFromScreen:screen] point:&point]) return;
-    const auto viewport = _session->viewport();
+    const auto viewport = [self inputViewport];
     if (point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height)
         _session->pointer_event({phase, 0, point.x, point.y, modifiers});
 }

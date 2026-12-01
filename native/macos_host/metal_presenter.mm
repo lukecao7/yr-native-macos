@@ -231,6 +231,7 @@ private:
     std::array<FrameBuffer, buffer_count> _buffers;
     std::shared_ptr<PresentationHistory> _history;
     std::shared_ptr<host::DisplayConfirmation> _pendingDisplay;
+    host::Viewport _viewport;
     std::size_t _byteCount;
     std::size_t _nextBuffer;
     std::size_t _writingBuffer;
@@ -255,6 +256,7 @@ private:
             viewport.height > device.maxBufferLength / row_bytes) {
             return nil;
         }
+        _viewport = viewport;
         _byteCount = row_bytes * viewport.height;
         _queue = [device newCommandQueueWithMaxCommandBufferCount:buffer_count];
         _pipeline = make_pipeline(device);
@@ -301,6 +303,55 @@ private:
 }
 
 - (CAMetalLayer*)layer { return _layer; }
+- (host::Viewport)viewport { return _viewport; }
+
+- (BOOL)resizeViewport:(host::Viewport)viewport {
+    if (_finished || !_layer || !_layer.device) return NO;
+    if (viewport == _viewport) return YES;
+    if (viewport.width == 0 || viewport.height == 0 ||
+        viewport.width > max_texture_dimension || viewport.height > max_texture_dimension) {
+        return NO;
+    }
+    id<MTLDevice> device = _layer.device;
+    const NSUInteger row_bytes = NSUInteger(viewport.width) * 4;
+    const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:source_format];
+    if (alignment == 0 || row_bytes % alignment != 0 ||
+        viewport.height > device.maxBufferLength / row_bytes) {
+        return NO;
+    }
+    for (auto& buffer : _buffers) {
+        if (buffer.submission) {
+            [buffer.submission waitUntilCompleted];
+            if (buffer.submission.status == MTLCommandBufferStatusError) {
+                throw std::runtime_error("Metal frame execution failed.");
+            }
+            buffer.submission = nil;
+        }
+    }
+    const std::size_t new_bytes = row_bytes * viewport.height;
+    MTLTextureDescriptor* texture_desc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source_format
+                                                           width:viewport.width
+                                                          height:viewport.height
+                                                       mipmapped:NO];
+    texture_desc.storageMode = MTLStorageModeShared;
+    texture_desc.usage = MTLTextureUsageShaderRead;
+    std::array<FrameBuffer, buffer_count> replacement{};
+    for (auto& buffer : replacement) {
+        buffer.pixels = [device newBufferWithLength:new_bytes options:MTLResourceStorageModeShared];
+        buffer.texture = [buffer.pixels newTextureWithDescriptor:texture_desc
+                                                          offset:0
+                                                     bytesPerRow:row_bytes];
+        if (!buffer.texture) return NO;
+    }
+    _buffers = std::move(replacement);
+    _viewport = viewport;
+    _byteCount = new_bytes;
+    _nextBuffer = 0;
+    _writingBuffer = 0;
+    _layer.drawableSize = CGSizeMake(viewport.width, viewport.height);
+    return YES;
+}
 
 - (std::span<std::uint8_t>)writablePixels {
     if (_finished || _pendingDisplay) return {};

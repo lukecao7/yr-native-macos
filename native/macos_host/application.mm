@@ -151,6 +151,9 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 }  // namespace
 
 @interface CoastalFrameView : CoastalInputView
+- (host::Viewport)viewport;
+- (BOOL)resizeViewport:(host::Viewport)viewport;
+- (void)setUseNearestFilter:(BOOL)nearest;
 - (std::optional<host::Frame>)advanceFrame;
 - (void)resetFrameElapsed;
 - (host::FramePresentation)presentFrame:(const host::Frame&)frame;
@@ -165,12 +168,14 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     CGImageRef _image;
     host::FrameElapsedTime _elapsed;
     BOOL _drewImage;
+    BOOL _useNearestFilter;
 }
 
 - (instancetype)initWithFrame:(NSRect)rect session:(host::Session*)session {
     if ((self = [super initWithFrame:rect session:session])) {
         _session = session;
         _viewport = session->viewport();
+        _useNearestFilter = YES;
         if (session->supports_shared_frames()) {
             _metal = [[CoastalMetalPresenter alloc] initWithViewport:_viewport];
         }
@@ -187,6 +192,30 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
         }
     }
     return self;
+}
+
+- (host::Viewport)viewport { return _viewport; }
+- (host::Viewport)inputViewport { return _viewport; }
+
+- (BOOL)resizeViewport:(host::Viewport)viewport {
+    if (!viewport.width || !viewport.height) return NO;
+    if (viewport == _viewport) return YES;
+    if (_metal && ![_metal resizeViewport:viewport]) return NO;
+    _viewport = viewport;
+    if (_image) {
+        CGImageRelease(_image);
+        _image = nullptr;
+    }
+    return YES;
+}
+
+- (void)setUseNearestFilter:(BOOL)nearest {
+    _useNearestFilter = nearest;
+    if (_metal) {
+        NSString* filter = nearest ? kCAFilterNearest : kCAFilterLinear;
+        _metal.layer.magnificationFilter = filter;
+        _metal.layer.minificationFilter = filter;
+    }
 }
 
 - (void)dealloc {
@@ -219,6 +248,8 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 
 - (host::FramePresentation)presentFrame:(const host::Frame&)frame {
     [self syncFrameCursor];
+    const auto frameViewport = (frame.viewport.width && frame.viewport.height) ? frame.viewport : _viewport;
+    if (frameViewport != _viewport) [self resizeViewport:frameViewport];
     if (_metal) return [_metal presentFrame:frame];
     auto* image = host::create_rgba_frame_image(_viewport, frame, _colorSpace);
     if (!image) return host::FramePresentation::Invalid;
@@ -245,7 +276,7 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     }
     auto* context = NSGraphicsContext.currentContext.CGContext;
     if (!context) return;
-    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextSetInterpolationQuality(context, _useNearestFilter ? kCGInterpolationNone : kCGInterpolationHigh);
     CGContextDrawImage(context, NSRectToCGRect(self.bounds), _image);
     _drewImage = YES;
 }
@@ -253,21 +284,28 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 @end
 
 @interface CoastalGameCanvas : NSView
-- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(NSView*)surface;
+- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(CoastalFrameView*)surface;
+- (void)setViewport:(host::Viewport)viewport;
 @end
 
 @implementation CoastalGameCanvas {
     host::Viewport _viewport;
-    NSView* _surface;
+    CoastalFrameView* _surface;
 }
 
-- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(NSView*)surface {
+- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(CoastalFrameView*)surface {
     if ((self = [super initWithFrame:rect])) {
         _viewport = viewport;
         _surface = surface;
         [self addSubview:surface];
     }
     return self;
+}
+
+- (void)setViewport:(host::Viewport)viewport {
+    if (!viewport.width || !viewport.height || viewport == _viewport) return;
+    _viewport = viewport;
+    self.needsLayout = YES;
 }
 
 - (BOOL)isOpaque { return YES; }
@@ -286,6 +324,7 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     [super layout];
     const auto real = [self convertRectToBacking:self.bounds];
     const auto fitted = host::fit_viewport({NSMinX(real), NSMinY(real), NSWidth(real), NSHeight(real)}, _viewport);
+    [_surface setUseNearestFilter:host::is_exact_integer_scale(fitted, _viewport) ? YES : NO];
     _surface.frame = [self convertRectFromBacking:NSMakeRect(fitted.x, fitted.y, fitted.width, fitted.height)];
 }
 
@@ -584,6 +623,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 
 - (void)start {
     _initialWindowNeedsKey = YES;
+    [self publishDisplayMetrics];
     [self makeInitialWindowKeyIfActive];
 }
 
@@ -678,12 +718,32 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     [self suspendPointerInput];
 }
 
+- (void)publishDisplayMetrics {
+    if (_stressWindow || !_session || !_window) return;
+    NSView* container = _canvas ? static_cast<NSView*>(_canvas) : static_cast<NSView*>(_surface);
+    if (!container) return;
+    const auto backing = [container convertRectToBacking:container.bounds];
+    const auto bw = static_cast<std::uint32_t>(std::max(0.0, std::floor(NSWidth(backing))));
+    const auto bh = static_cast<std::uint32_t>(std::max(0.0, std::floor(NSHeight(backing))));
+    const double scale = _window.backingScaleFactor > 0 ? _window.backingScaleFactor : 1.0;
+    if (bw > 0 && bh > 0) _session->set_display_metrics(bw, bh, scale);
+}
+
+- (void)syncViewport:(host::Viewport)viewport {
+    if (!viewport.width || !viewport.height || viewport == [_surface viewport]) return;
+    if (![_surface resizeViewport:viewport]) return;
+    [_canvas setViewport:viewport];
+    [_canvas layoutSubtreeIfNeeded];
+    [_surface updateConstrainedPointer];
+}
+
 - (void)finishWindowModeTransition:(BOOL)completed {
     _changingWindowMode = NO;
     const BOOL full = [self windowIsFullscreen];
     if (completed && !_stopped && _persistWindowMode)
         [NSUserDefaults.standardUserDefaults setBool:full forKey:fullscreen_preference];
     _fullscreenItem.title = full ? @"Exit Full Screen" : @"Enter Full Screen";
+    [self publishDisplayMetrics];
     [_surface resetFrameElapsed];
     [self syncPointerConfinement];
 }
@@ -818,6 +878,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
                 if (!_window.visible || _window.miniaturized) return std::nullopt;
                 return _delivery.step(*_loop,
                     [self] {
+                        [self syncViewport:_session->next_frame_viewport()];
                         // Arm before polling. A publish just before the poll is
                         // observed by the poll or by its one-shot wakeup.
                         if (_usesReadyNotifications) _displayState->waiting_for_frame.store(true,std::memory_order_release);
@@ -889,6 +950,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 - (void)windowDidResize:(NSNotification*)notification {
     (void)notification;
+    [self publishDisplayMetrics];
     [self syncPointerConfinement];
     [_surface refreshPointerPosition];
 }
@@ -904,8 +966,14 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     [self syncPointerConfinement];
 }
 
+- (void)windowDidChangeBackingProperties:(NSNotification*)notification {
+    (void)notification;
+    [self publishDisplayMetrics];
+}
+
 - (void)windowDidChangeScreen:(NSNotification*)notification {
     (void)notification;
+    [self publishDisplayMetrics];
     if (!_displayLink || _stopped) return;
     NSNumber* number = _window.screen.deviceDescription[@"NSScreenNumber"];
     const auto display = number ? number.unsignedIntValue : CGMainDisplayID();
@@ -977,7 +1045,8 @@ int main(int argc, char** argv) {
             if (!options) return startup_error(error);
             if (options->help) {
                 std::cout << "Usage: CoastalMacHost [--data-dir DIRECTORY] [--skirmish-map FILE.map] [--strict-audit] [--threads=1|4|8] [--stress [--cycle-views]] [--adaptive-ai]\n"
-                             "Display: --fullscreen or --windowed, optionally --window-size WIDTHxHEIGHT (points).\n";
+                             "Display: --fullscreen or --windowed, optionally --window-size WIDTHxHEIGHT (points), --viewport WIDTHxHEIGHT (pixels).\n"
+                             "Input: --mouse-mode modern|classic.\n";
 #ifdef COASTAL_FIXTURE_REPLAY
                 std::cout << "Windowless fixture replay: --script-file FILE|- --script-output NEW_DIRECTORY "
                              "with an explicit --data-dir.\n";
