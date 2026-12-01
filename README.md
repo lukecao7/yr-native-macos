@@ -52,6 +52,10 @@ make
 
 通过 Finder 双击或点击 Dock 图标激活宿主后，macOS 确认它位于前台才会显示目录选择器或主窗口。以后台方式打开时，宿主等到主动激活后再检查已保存的目录。
 
+首次从 Finder 打开主窗口时默认进入 macOS 原生全屏。用 Option+Return、Cmd+F 或系统菜单栏的 View 切换，下一次无参数启动会沿用成功切换后的显示模式。命令行可以为当次测试指定 `--fullscreen` 或 `--windowed`，并用 `--window-size 960x600` 指定窗口内容大小，单位为 macOS 点。
+
+窗口和全屏共用同一套等比例视口，超出的区域留黑边。游戏窗口在前台时指针限定在有画面的区域。Cmd+Tab、退出和切屏过程会释放指针。
+
 设置环境变量 `COASTAL_PRESENTED_TRACE` 为新文件的绝对路径后，Metal 窗口退出时会保存 JSON。它按系统回调到达顺序保留至多 32,769 个正且有限的 drawable 呈现时间。文件也记录有效与无效回调总数。超出上限时，`truncated` 为真，`firstRetainedCallbackIndex` 给出省略的有效回调数量。已有文件会保留。
 
 支持共享帧缓冲的运行时可直接向 Metal 共享内存绘制。宿主在 Metal 无法初始化时回退到 Core Graphics。退出时终端会记录显示帧数、提交帧数、帧间隔分位数和峰值内存。共享像素槽先完成 CPU 绘图，再获取显示缓冲。显示缓冲暂时不可用时，宿主保留同一帧重试，对局不会因重试多走一步。`drawableAcquire` 和 `encodeAndSubmit` 分别记录获取缓冲、编码和提交的耗时。
@@ -63,7 +67,7 @@ make macos-host-fixture
 fixture_dir=$(mktemp -d)
 python3 tests/macos_host_fixture_data.py "$fixture_dir"
 ./build/CoastalHostFixture.app/Contents/MacOS/CoastalMacHost \
-  --data-dir "$fixture_dir" --skirmish-map Fixture.map
+  --data-dir "$fixture_dir" --skirmish-map Fixture.map --windowed --window-size 640x480
 ```
 
 ### 无窗口回放自制测试会话
