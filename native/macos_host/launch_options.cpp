@@ -79,11 +79,15 @@ std::optional<LaunchOptions> parse_launch_options(
         if (replay == FixtureReplay::Enabled && name == "--script-file") path = &options.script_file;
         if (replay == FixtureReplay::Enabled && name == "--script-output") path = &options.script_output;
         const bool window_size = name == "--window-size";
-        if (!path && !window_size && name != "--skirmish-map") {
+        const bool viewport_opt = name == "--viewport";
+        const bool mouse_mode_opt = name == "--mouse-mode";
+        if (!path && !window_size && !viewport_opt && !mouse_mode_opt && name != "--skirmish-map") {
             error = "Unrecognized launch argument " + std::string(argument) + ".";
             return std::nullopt;
         }
         const bool repeated = window_size ? options.window_size.has_value() :
+            viewport_opt ? options.viewport.has_value() :
+            mouse_mode_opt ? options.mouse_mode.has_value() :
             path ? !path->empty() : !options.skirmish_map.empty();
         if (repeated) {
             error = "Specify " + std::string(name) + " once.";
@@ -115,6 +119,29 @@ std::optional<LaunchOptions> parse_launch_options(
                 return std::nullopt;
             }
             options.window_size = size;
+        } else if (viewport_opt) {
+            const auto split = value.find('x');
+            WindowSize size{};
+            const auto dimension = [](std::string_view field, unsigned minimum, unsigned maximum, unsigned& number) {
+                const auto result = std::from_chars(field.data(), field.data() + field.size(), number);
+                return result.ec == std::errc{} && result.ptr == field.data() + field.size()
+                    && number >= minimum && number <= maximum;
+            };
+            if (split == value.npos || !dimension(value.substr(0, split), 640, 3840, size.width) ||
+                !dimension(value.substr(split + 1), 480, 2160, size.height) || (size.width % 16) != 0) {
+                error = "Use --viewport WIDTHxHEIGHT between 640x480 and 3840x2160 (width multiple of 16).";
+                return std::nullopt;
+            }
+            options.viewport = size;
+        } else if (mouse_mode_opt) {
+            if (value == "modern") {
+                options.mouse_mode = MouseControlMode::ModernRightClick;
+            } else if (value == "classic") {
+                options.mouse_mode = MouseControlMode::ClassicLeftClick;
+            } else {
+                error = "Use --mouse-mode modern or classic.";
+                return std::nullopt;
+            }
         } else if (path) {
             *path = std::filesystem::path(value);
         } else {
