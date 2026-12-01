@@ -291,10 +291,15 @@ private:
     void advance() {
         latest_.reset();
         auto frame = session_.advance_frame();
-        if (!frame || frame->scene || frame->rgba.size() != pixel_count_)
+        const auto frame_viewport = (frame && frame->viewport.width && frame->viewport.height)
+            ? frame->viewport : session_.viewport();
+        const std::size_t expected_bytes = std::size_t(frame_viewport.width) * frame_viewport.height * 4;
+        if (!frame || frame->scene || frame->rgba.size() != expected_bytes)
             throw std::runtime_error("The session did not return a complete 2D raster.");
         if (frame->commit.index != frame_count_)
             throw std::runtime_error("The session reported a nonconsecutive frame.");
+        viewport_ = frame_viewport;
+        pixel_count_ = expected_bytes;
         latest_ = std::move(*frame);
         ++frame_count_;
     }
@@ -307,8 +312,8 @@ private:
 
     Session& session_;
     const int output_;
-    const Viewport viewport_;
-    const std::size_t pixel_count_;
+    Viewport viewport_;
+    std::size_t pixel_count_;
     std::optional<Frame> latest_;
     std::uint64_t frame_count_ = 0;
     bool failed_ = false;

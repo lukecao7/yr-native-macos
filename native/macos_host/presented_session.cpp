@@ -50,13 +50,15 @@ struct ReadyHandler {
 struct Packet {
     bool software_cursor = false;
     host::FrameCommit commit{};
+    host::Viewport viewport{};
     std::vector<std::uint8_t> pixels;
     std::optional<coastal::rts::view3d::SceneFrame> scene;
 };
 class PresentedSession final:public host::Session {
 public:
     PresentedSession(std::unique_ptr<host::Session> session, ProducerPacing pacing):session_(std::move(session)), pacing_(pacing),
-        viewport_(session_->viewport()),interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
+        viewport_width_(session_->viewport().width), viewport_height_(session_->viewport().height),
+        interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
         software_cursor_(session_->has_software_cursor()){}
     ~PresentedSession()override{
         set_frame_ready_handler({});
@@ -72,7 +74,20 @@ public:
                 <<",\"maxNs\":"<<(produce_ns_.empty()?0:produce_ns_.back())<<"}}\n";
         }catch(...){}
     }
-    host::Viewport viewport()const noexcept override{return viewport_;}
+    host::Viewport viewport()const noexcept override{
+        return {viewport_width_.load(std::memory_order_acquire), viewport_height_.load(std::memory_order_acquire)};
+    }
+    host::Viewport next_frame_viewport()const noexcept override{
+        std::lock_guard lock(mutex_);
+        if(!ready_.empty()&&ready_.front()->viewport.width&&ready_.front()->viewport.height)
+            return ready_.front()->viewport;
+        return viewport();
+    }
+    void set_display_metrics(std::uint32_t backing_width,std::uint32_t backing_height,double backing_scale)noexcept override{
+        enqueue([backing_width,backing_height,backing_scale](host::Session& s){
+            s.set_display_metrics(backing_width,backing_height,backing_scale);
+        });
+    }
     host::FrameClock::duration frame_interval()const noexcept override{return interval_;}
     bool has_software_cursor()const noexcept override {return software_cursor_.load(std::memory_order_acquire);}
     bool supports_shared_frames()const noexcept override{return true;}
@@ -134,20 +149,27 @@ private:
             if(error_)std::rethrow_exception(error_);
             if(!producer_.joinable())producer_=std::thread([this]{produce();});
             if(ready_.empty()){++empty_polls_;return std::nullopt;}
+            const auto& front = ready_.front();
+            if(!front->scene&&!front->pixels.empty()&&!target.empty()&&target.size()!=front->pixels.size()){
+                return std::nullopt;
+            }
             packet=std::move(ready_.front());ready_.pop_front();
+            if(packet->viewport.width&&packet->viewport.height){
+                viewport_width_.store(packet->viewport.width,std::memory_order_release);
+                viewport_height_.store(packet->viewport.height,std::memory_order_release);
+            }
             software_cursor_.store(packet->software_cursor,std::memory_order_release);
             ++delivered_;
         }
         condition_.notify_all();
         std::span<const std::uint8_t> pixels=packet->scene?std::span<const std::uint8_t>{}:std::span<const std::uint8_t>{packet->pixels};
         if(!pixels.empty()&&!target.empty()){
-            if(target.size()!=pixels.size())throw std::runtime_error("Presentation target differs from produced frame");
             std::copy(pixels.begin(),pixels.end(),target.begin());pixels=target;
             // The host owns and recycles this borrowed target. The packet owns
             // only its source copy, so it cannot promise target immutability.
-            return host::Frame{packet->commit,pixels,{},nullptr};
+            return host::Frame{packet->commit,pixels,{},nullptr,packet->viewport};
         }
-        return host::Frame{packet->commit,pixels,packet,packet->scene?&*packet->scene:nullptr};
+        return host::Frame{packet->commit,pixels,packet,packet->scene?&*packet->scene:nullptr,packet->viewport};
     }
     void produce()noexcept{
         try{
@@ -178,20 +200,25 @@ private:
                     session_->reset_frame_elapsed();
                 }
                 for(auto& event:inputs)event(*session_);
+                const auto current_viewport=session_->viewport();
+                const std::size_t frame_bytes=std::size_t(current_viewport.width)*current_viewport.height*4;
                 std::shared_ptr<Packet> packet;
                 while(!packet){
                     for(const auto& cached:pool_)if(cached.use_count()==1){packet=cached;break;}
-                    if(!packet&&pool_.size()<4){packet=std::make_shared<Packet>();packet->pixels.resize(std::size_t(viewport_.width)*viewport_.height*4);pool_.push_back(packet);}
+                    if(!packet&&pool_.size()<4){packet=std::make_shared<Packet>();pool_.push_back(packet);}
                     if(!packet){std::unique_lock lock(mutex_);condition_.wait_for(lock,std::chrono::milliseconds(1));if(stopping_)return;}
                 }
+                if(packet->pixels.size()!=frame_bytes)packet->pixels.resize(frame_bytes);
                 // The producer owns simulation and can run ahead of the UI.
                 // Sampling here includes waits for both cadence and storage.
                 session_->set_frame_elapsed(clock.sample());
                 if (camera_sample) session_->set_camera_sample_time(*camera_sample);
                 auto frame=session_->supports_shared_frames()?session_->advance_frame_into(packet->pixels):session_->advance_frame();
                 if(frame){
+                    const auto produced_viewport=frame->viewport.width&&frame->viewport.height?frame->viewport:session_->viewport();
                     packet->software_cursor=session_->has_software_cursor();
                     packet->commit=frame->commit;
+                    packet->viewport=produced_viewport;
                     if(frame->scene)packet->scene=*frame->scene;
                     else {packet->scene.reset();if(frame->rgba.data()!=packet->pixels.data())packet->pixels.assign(frame->rgba.begin(),frame->rgba.end());}
                     const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(host::FrameClock::now()-began).count();
@@ -219,13 +246,14 @@ private:
     }
     std::unique_ptr<host::Session> session_;
     const ProducerPacing pacing_;
-    host::Viewport viewport_;
+    std::atomic<std::uint32_t> viewport_width_;
+    std::atomic<std::uint32_t> viewport_height_;
     host::FrameClock::duration interval_;
     const std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_;
     std::atomic<bool> software_cursor_;
     std::atomic<bool> reset_clock_{false};
     DisplayCameraClock camera_clock_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::condition_variable condition_;
     std::deque<std::function<void(host::Session&)>> inputs_;
     std::deque<std::shared_ptr<Packet>> ready_;
