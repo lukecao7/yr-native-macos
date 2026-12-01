@@ -468,6 +468,44 @@ void verify_tracking(CoastalInputView* view) {
            "Window mouse movement has a single delivery path");
 }
 
+void verify_dynamic_viewport_scaling() {
+    using coastal::macos_host::ViewScaleMode;
+    using coastal::macos_host::Viewport;
+    using coastal::macos_host::ViewportRect;
+    using coastal::macos_host::compute_dynamic_viewport;
+    using coastal::macos_host::fit_viewport;
+    using coastal::macos_host::is_exact_integer_scale;
+
+    const auto uhd_auto = compute_dynamic_viewport(3840, 2160, 2.0, ViewScaleMode::Auto);
+    expect(uhd_auto == Viewport{1920, 1080}, "4K 3840x2160 Auto selects exact 2x 1920x1080");
+    const auto uhd_fit = fit_viewport({0, 0, 3840, 2160}, uhd_auto);
+    expect(uhd_fit.x == 0 && uhd_fit.y == 0 && uhd_fit.width == 3840 && uhd_fit.height == 2160,
+           "4K 1920x1080 fills 3840x2160 with zero black bars");
+    expect(is_exact_integer_scale(uhd_fit, uhd_auto), "4K 1920x1080 on 3840x2160 is exact 2x integer scale");
+
+    const auto uhd_wider = compute_dynamic_viewport(3840, 2160, 2.0, ViewScaleMode::Wider);
+    expect(uhd_wider == Viewport{2560, 1440}, "4K Wider selects 2560x1440");
+
+    const auto uhd_close = compute_dynamic_viewport(3840, 2160, 2.0, ViewScaleMode::ClassicClose);
+    expect(uhd_close == Viewport{1360, 768}, "4K ClassicClose selects 1360x768");
+
+    const auto classic43 = compute_dynamic_viewport(3840, 2160, 2.0, ViewScaleMode::Classic43);
+    expect(classic43 == Viewport{1024, 768}, "Classic43 always selects 1024x768");
+
+    const auto mbp_auto = compute_dynamic_viewport(3024, 1964, 2.0, ViewScaleMode::Auto);
+    expect(mbp_auto == Viewport{1520, 982}, "MacBook Pro 14 Retina selects 1520x982");
+    const auto mbp_fit = fit_viewport({0, 0, 3024, 1964}, mbp_auto);
+    expect(mbp_fit.x == 0 && mbp_fit.y == 0 && mbp_fit.width == 3024 && mbp_fit.height == 1964,
+           "16px-aligned Retina viewport fills edge-to-edge with zero black bars");
+
+    const auto qhd_auto = compute_dynamic_viewport(2560, 1440, 1.0, ViewScaleMode::Auto);
+    expect(qhd_auto == Viewport{1920, 1080}, "2K 2560x1440 Auto selects 1920x1080");
+
+    const auto menu_fit = fit_viewport({0, 0, 3840, 2160}, {800, 600});
+    expect(menu_fit.x == 480 && menu_fit.y == 0 && menu_fit.width == 2880 && menu_fit.height == 2160,
+           "800x600 menu centers cleanly as 4:3 on 4K display");
+}
+
 }  // namespace
 
 int main() {
@@ -482,6 +520,7 @@ int main() {
             replay_auxiliary_button(view, session);
             verify_initial_window_sizes();
             verify_aspect_fit_and_suspension();
+            verify_dynamic_viewport_scaling();
             verify_windowless_pointer_location();
             verify_confined_edge_recovery();
             replay_scroll(view, session);

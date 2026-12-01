@@ -19,6 +19,7 @@ namespace coastal::macos_host {
 struct Viewport {
     std::uint32_t width;
     std::uint32_t height;
+    bool operator==(const Viewport&) const noexcept = default;
 };
 
 struct Frame {
@@ -30,6 +31,8 @@ struct Frame {
     std::shared_ptr<const void> rgba_owner{};
     // A live Metal scene may replace RGBA pixels until the next advance.
     const rts::view3d::SceneFrame* scene = nullptr;
+    // Optional dimensions of this frame; zero means session->viewport().
+    Viewport viewport{0, 0};
 };
 
 using InputModifiers = std::uint64_t;
@@ -80,6 +83,11 @@ public:
     using FrameReadyHandler = std::function<void()>;
     virtual ~Session() = default;
     virtual Viewport viewport() const noexcept = 0;
+    // The dimensions of the next deliverable frame when viewport changes dynamically.
+    virtual Viewport next_frame_viewport() const noexcept { return viewport(); }
+    // Called on the AppKit main thread whenever backing pixel dimensions or scale change.
+    virtual void set_display_metrics(std::uint32_t /*backing_width*/, std::uint32_t /*backing_height*/,
+                                     double /*backing_scale*/) noexcept {}
     virtual FrameClock::duration frame_interval() const noexcept = 0;
     // A real-time frame producer supplies this interval immediately before
     // advancing. The first frame after startup or resume receives zero.

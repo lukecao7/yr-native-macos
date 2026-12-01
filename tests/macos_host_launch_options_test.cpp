@@ -156,6 +156,21 @@ void test_launch_options() {
            "Replay needs a script source");
     expect(!parse({"--data-dir=fixture", "--script-file=-", "--script-output=fresh", "--stress"},
                   error, FixtureReplay::Enabled), "Replay rejects stress mode");
+
+    const auto vp_modern = parse({"--viewport", "1920x1080", "--mouse-mode", "modern"}, error);
+    expect(vp_modern && vp_modern->viewport && vp_modern->viewport->width == 1920 &&
+           vp_modern->viewport->height == 1080 &&
+           vp_modern->mouse_mode == coastal::macos_host::MouseControlMode::ModernRightClick && error.empty(),
+           "Valid --viewport and --mouse-mode modern");
+    const auto vp_classic = parse({"--viewport=2560x1440", "--mouse-mode=classic"}, error);
+    expect(vp_classic && vp_classic->viewport && vp_classic->viewport->width == 2560 &&
+           vp_classic->viewport->height == 1440 &&
+           vp_classic->mouse_mode == coastal::macos_host::MouseControlMode::ClassicLeftClick && error.empty(),
+           "Valid --viewport=2560x1440 and --mouse-mode=classic");
+    expect(!parse({"--viewport", "1025x768"}, error), "Unaligned --viewport width is rejected");
+    expect(!parse({"--viewport", "400x300"}, error), "Too-small --viewport is rejected");
+    expect(!parse({"--viewport", "4096x2160"}, error), "Oversized --viewport is rejected");
+    expect(!parse({"--mouse-mode", "invalid"}, error), "Unknown --mouse-mode is rejected");
 }
 
 void test_directories() {

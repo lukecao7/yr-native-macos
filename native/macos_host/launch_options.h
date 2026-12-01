@@ -13,8 +13,11 @@ namespace coastal::macos_host {
 // produces as FIFO space opens and still feeds the simulation measured time.
 enum class ProducerPacing { RuntimeInterval, WallClockBackpressure };
 
+enum class MouseControlMode { ModernRightClick = 0, ClassicLeftClick = 1 };
+enum class ViewScaleMode { Auto = 0, Wider = 1, ClassicClose = 2, Classic43 = 3 };
+
 struct WindowSize {
-    unsigned width, height; // AppKit content points.
+    unsigned width, height; // AppKit content points (or pixels for --viewport).
 };
 
 struct LaunchOptions {
@@ -30,6 +33,8 @@ struct LaunchOptions {
     std::filesystem::path script_output;
     std::optional<bool> fullscreen;
     std::optional<WindowSize> window_size;
+    std::optional<WindowSize> viewport;
+    std::optional<MouseControlMode> mouse_mode;
     ProducerPacing producer_pacing = ProducerPacing::RuntimeInterval;
 };
 
