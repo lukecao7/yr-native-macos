@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "macos_host/display_camera_clock.h"
 #include "macos_host/presented_session.h"
+#include "macos_host/viewport_geometry.h"
 #include "rts_3d/scene.h"
 #include <array>
 #include <atomic>
@@ -327,6 +328,49 @@ void camera_clock_belongs_to_the_default_presented_session() {
     }
     throw std::runtime_error("the public frame owner did not reset its camera clock after resume");
 }
+void high_dpi_match_geometry() {
+    using host::ViewScaleMode;
+    const auto fixed = host::fit_match_presentation({3840,2160},{1600,1200},2,ViewScaleMode::Auto);
+    require(fixed.viewport==host::Viewport{3840,2160} && fixed.ui_scale==5 &&
+            std::abs(fixed.world_zoom/2.4-1.5)<1e-9 && std::abs(fixed.raster_per_backing_pixel-2.4)<1e-9,
+            "4K rendering in an 800x600-point Retina window preserves the on-screen world and sidebar sizes");
+    const auto unity=host::fit_match_presentation({1600,900},{1600,1200},2,ViewScaleMode::Auto);
+    require(unity.ui_scale==2 && unity.world_zoom==1.5 && unity.raster_per_backing_pixel==1,
+            "native and supersampled surfaces share a logical presentation");
+    const auto retina = host::compute_match_presentation(2560, 1664, 2, ViewScaleMode::Auto);
+    require(retina.viewport == host::Viewport{2560, 1664} && retina.ui_scale == 2 &&
+            retina.world_zoom == 1.5, "Retina Auto keeps the backing size and two physical pixels per UI point");
+    for (const auto mode : {ViewScaleMode::Auto, ViewScaleMode::Wider, ViewScaleMode::ClassicClose}) {
+        const auto uhd = host::compute_match_presentation(3840, 2160, 2, mode);
+        require(uhd.viewport == host::Viewport{3840, 2160} && uhd.ui_scale == 2,
+                "world zoom does not rescale the physical frame or sidebar");
+        const auto fitted = host::fit_viewport({0, 0, 3840, 2160}, uhd.viewport);
+        require(fitted.width == 3840 && fitted.height == 2160 &&
+                host::is_exact_integer_scale(fitted, uhd.viewport), "UHD pixels map one to one to the fitted display");
+        const double expected_zoom = mode == ViewScaleMode::Wider ? 1.0 :
+            mode == ViewScaleMode::ClassicClose ? 2.0 : 1.5;
+        require(uhd.world_zoom == expected_zoom, "UHD uses the selected world zoom");
+    }
+    const auto native_uhd = host::compute_match_presentation(3840, 2160, 1, ViewScaleMode::Auto);
+    require(native_uhd.ui_scale == 1 && native_uhd.world_zoom == 1.5,
+            "a 1x UHD display still supports independent world and UI scales");
+    const auto classic = host::compute_match_presentation(3840, 2160, 2, ViewScaleMode::Classic43);
+    const auto fitted = host::fit_viewport({0, 0, 3840, 2160}, classic.viewport);
+    require(classic.viewport == host::Viewport{2880, 2160} && fitted.x == 480 && fitted.y == 0 &&
+            fitted.width == 2880 && fitted.height == 2160, "classic 4:3 keeps its aspect and centers at native resolution");
+
+    const auto window = host::compute_match_presentation(2165, 1203, 2, ViewScaleMode::Wider);
+    require(window.viewport == host::Viewport{2165, 1203}, "window resize keeps exact physical dimensions");
+    const auto ui = host::MatchUiTransform::right_aligned(int(window.viewport.width), window.ui_scale);
+    const int left = ui.logical_width(int(window.viewport.width)) - 168;
+    const auto edge = ui.physical({double(left), 0});
+    require(edge.x == 2165 - 336 && ui.logical_height(int(window.viewport.height)) == 602,
+            "odd backing widths keep the sidebar flush with the right edge");
+    const auto hit = ui.logical({edge.x + 26.5, edge.y + 14.25});
+    require(hit.x == left + 13.25 && hit.y == 7.125 &&
+            ui.logical({edge.x - 0.5, edge.y}).x < left,
+            "physical pointer uses the same sidebar transform and half-open boundary as painting");
+}
 void dynamic_viewport_resize_tracks_fifo(){
     class ResizingSession final : public host::Session {
     public:
@@ -400,6 +444,7 @@ void diagnostic_failure(){
 }
 }
 int main(){try{
+    high_dpi_match_geometry();
     immutable_frames_and_inputs();borrowed_target_frames();producer_error();
     elapsed_time_belongs_to_the_producer();wall_clock_backpressure();empty_wall_clock_session_waits_for_input();
     display_camera_samples_follow_fifo_slots();camera_clock_belongs_to_the_default_presented_session();
