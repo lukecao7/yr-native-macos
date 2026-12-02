@@ -13,6 +13,10 @@ struct ViewportRect {
     double x, y, width, height;
 };
 
+struct ViewportPoint {
+    double x, y;
+};
+
 struct WindowContentSize {
     double width, height;
 };
@@ -80,6 +84,53 @@ inline Viewport compute_dynamic_viewport(std::uint32_t backing_width, std::uint3
                           static_cast<std::uint32_t>(std::lround(target_h)));
 }
 
+struct MatchPresentation {
+    Viewport viewport;
+    int ui_scale = 1;
+    // Zero preserves the initial camera for fixed-size replays and offscreen runs.
+    double world_zoom = 0;
+    double raster_per_backing_pixel = 1;
+};
+
+inline MatchPresentation compute_match_presentation(std::uint32_t backing_width,
+    std::uint32_t backing_height, double backing_scale, ViewScaleMode mode) noexcept {
+    if (!backing_width || !backing_height) return {{1024, 768}};
+    const double limit = std::min({1.0, double(max_dynamic_viewport_width) / backing_width,
+                                      double(max_dynamic_viewport_height) / backing_height});
+    auto width = std::max(min_dynamic_viewport_width, std::uint32_t(std::floor(backing_width * limit)));
+    auto height = std::max(min_dynamic_viewport_height, std::uint32_t(std::floor(backing_height * limit)));
+    if (mode == ViewScaleMode::Classic43) {
+        const auto units = std::min(width / 4, height / 3);
+        width = units * 4;
+        height = units * 3;
+    }
+    const auto ui_scale = backing_scale >= 1.5 && height >= 600 && width >= 800 ? 2 : 1;
+    const auto close = mode == ViewScaleMode::ClassicClose || mode == ViewScaleMode::Classic43;
+    const bool high_resolution = ui_scale == 2 || (width >= 1920 && height >= 1080);
+    double zoom = 1.0;
+    if (close) zoom = 2.0;
+    else if (mode == ViewScaleMode::Auto && high_resolution) zoom = 1.5;
+    return {{width, height}, ui_scale, zoom};
+}
+
+// Keep the right edge of the sidebar fixed at odd framebuffer widths.
+struct MatchUiTransform {
+    int scale = 1;
+    int x_offset = 0;
+
+    static MatchUiTransform right_aligned(int width, int scale) noexcept {
+        return {scale, width % scale ? width % scale - scale : 0};
+    }
+    int logical_width(int width) const noexcept { return (width - x_offset) / scale; }
+    int logical_height(int height) const noexcept { return (height + scale - 1) / scale; }
+    ViewportPoint logical(ViewportPoint point) const noexcept {
+        return {(point.x - x_offset) / scale, point.y / scale};
+    }
+    ViewportPoint physical(ViewportPoint point) const noexcept {
+        return {point.x * scale + x_offset, point.y * scale};
+    }
+};
+
 inline bool is_exact_integer_scale(ViewportRect fitted, Viewport frame) noexcept {
     if (!frame.width || !frame.height || fitted.width <= 0 || fitted.height <= 0) return false;
     const auto fw = std::llround(fitted.width);
@@ -121,6 +172,19 @@ inline ViewportRect fit_viewport(ViewportRect bounds, Viewport frame) noexcept {
     return {std::floor(bounds.x + (bounds.width - fitted_width) / 2),
             std::floor(bounds.y + (bounds.height - fitted_height) / 2),
             fitted_width, fitted_height};
+}
+
+// Size the art in display pixels first, then convert it to the target raster.
+inline MatchPresentation fit_match_presentation(Viewport target, Viewport backing,
+                                                 double backing_scale, ViewScaleMode mode) noexcept {
+    const auto fit = fit_viewport({0, 0, double(backing.width), double(backing.height)}, target);
+    if (fit.width <= 0 || fit.height <= 0) return {target};
+    const auto reference = compute_match_presentation(std::uint32_t(fit.width), std::uint32_t(fit.height),
+                                                       backing_scale, mode);
+    const double ratio = double(target.width) / fit.width;
+    const int max_scale = std::max(1, std::min({int(target.height / 300), int(target.width / 328), 8}));
+    const int chrome = std::clamp(int(std::lround(reference.ui_scale * ratio)), 1, max_scale);
+    return {target, chrome, reference.world_zoom * ratio, ratio};
 }
 
 } // namespace coastal::macos_host
