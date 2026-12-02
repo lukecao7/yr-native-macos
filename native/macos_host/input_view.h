@@ -13,6 +13,7 @@
 - (void)refreshPointerPosition;
 - (void)syncFrameCursor;
 - (void)setGameInputSuspended:(BOOL)suspended;
+- (BOOL)gameInputSuspended;
 - (void)setPointerConfinementEnabled:(BOOL)enabled;
 - (void)updateConstrainedPointer;
 - (BOOL)pointerConfinementActive;
