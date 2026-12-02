@@ -62,6 +62,8 @@ void selection_groups_and_commands() {
     command.index = 8;
     require(apply_combat(world, command), "The ninth group should be assignable");
     command.index = 9;
+    require(apply_combat(world, command), "The tenth group should be assignable");
+    command.index = 10;
     require(!apply_combat(world, command), "Group indices above nine should be rejected");
     require(apply_combat(world, make_command(CommandKind::Select)) && blue.selected.empty(),
             "A blank selection should clear the active group");
