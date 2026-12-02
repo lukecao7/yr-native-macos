@@ -2,6 +2,15 @@
 
 按北京时间记录实际工作的日期，最近的在前。收工时由维护者核对当天可公开的代码、测试和受影响的说明。每条日结列出已合并的 PR、验证结果，以及还有谁在做什么。跨日任务留在对应的 Issue 或草稿 PR，方便下一位贡献者接手。[开发路线图](ROADMAP.md) · [认领任务](CONTRIBUTING.md)
 
+## 2026-12-03
+
+### R42 实机试玩与公开运行时
+
+- 窗口重新获得焦点后的第一次点击已接通，提交帧会同时发布宽高，战场和侧栏使用同一显示比例。见 [#269](https://github.com/lukecao7/yr-native-macos/pull/269)、[#270](https://github.com/lukecao7/yr-native-macos/pull/270) 和 [#271](https://github.com/lukecao7/yr-native-macos/pull/271)。
+- 公开运行时支持按单位选择区域通行代价。两名单位可以在同一地图上前往同一目标，选择各自的路线。公开 RTS 测试覆盖单线程、四线程、八线程以及地图通行变化，十个编队槽也纳入同一套回归。见 [#272](https://github.com/lukecao7/yr-native-macos/pull/272) 和 [#273](https://github.com/lukecao7/yr-native-macos/pull/273)。
+- 本机签名候选从主菜单走到两个出生点。3840×2160 缓冲显示在 1600×900 的游戏画面中，两处开局基地均居中。数字、菜单文字与点击区域经过两次窗口操作核验。原版素材与本地运行记录保留在私有工作区。
+- 本轮由 R42 总协调继续跟进建筑遮挡、行为对照和正式试玩验收。进度归入 [Issue #10](https://github.com/lukecao7/yr-native-macos/issues/10)。
+
 ## 2026-12-02
 
 ### R42 编队与集成验证进展
