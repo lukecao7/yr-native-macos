@@ -104,6 +104,10 @@ public:
     // The target is borrowed for this call. Return its full span in Frame::rgba
     // and do not retain it. If the target is unavailable, the host skips the tick.
     virtual bool has_software_cursor() const noexcept { return false; }
+    // Sessions using modern right-click controls on macOS can opt in to mapping
+    // pure Control + Left-Click to a plain secondary click (button 1), leaving
+    // Ctrl + Right-Click for force-fire and Classic Left-Click mode untouched.
+    virtual bool maps_control_left_to_secondary_click() const noexcept { return false; }
     virtual bool supports_shared_frames() const noexcept { return false; }
     virtual std::optional<Frame> advance_frame_into(std::span<std::uint8_t>) {
         return advance_frame();

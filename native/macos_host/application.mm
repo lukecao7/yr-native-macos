@@ -201,7 +201,9 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     if (!viewport.width || !viewport.height) return NO;
     if (viewport == _viewport) return YES;
     if (_metal && ![_metal resizeViewport:viewport]) return NO;
+    const auto previous = _viewport;
     _viewport = viewport;
+    [self syncViewportTransition:previous];
     if (_image) {
         CGImageRelease(_image);
         _image = nullptr;
@@ -640,6 +642,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _initialWindowNeedsKey = NO;
     _focusAllowed = YES;
     [_window makeKeyAndOrderFront:nil];
+    [_window makeFirstResponder:_surface];
     if (_initiallyFull) {
         _initiallyFull = NO;
         [self toggleWindowMode:nil];
@@ -734,7 +737,9 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     if (![_surface resizeViewport:viewport]) return;
     [_canvas setViewport:viewport];
     [_canvas layoutSubtreeIfNeeded];
+    if (_window.isKeyWindow) [_window makeFirstResponder:_surface];
     [_surface updateConstrainedPointer];
+    [_surface refreshPointerPosition];
 }
 
 - (void)finishWindowModeTransition:(BOOL)completed {
@@ -745,7 +750,9 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _fullscreenItem.title = full ? @"Exit Full Screen" : @"Enter Full Screen";
     [self publishDisplayMetrics];
     [_surface resetFrameElapsed];
+    [_window makeFirstResponder:_surface];
     [self syncPointerConfinement];
+    [_surface refreshPointerPosition];
 }
 
 - (void)windowWillEnterFullScreen:(NSNotification*)note { (void)note; [self beginWindowModeTransition]; }

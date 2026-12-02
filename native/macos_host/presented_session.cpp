@@ -49,6 +49,7 @@ struct ReadyHandler {
 };
 struct Packet {
     bool software_cursor = false;
+    bool control_secondary_click = false;
     host::FrameCommit commit{};
     host::Viewport viewport{};
     std::vector<std::uint8_t> pixels;
@@ -59,7 +60,8 @@ public:
     PresentedSession(std::unique_ptr<host::Session> session, ProducerPacing pacing):session_(std::move(session)), pacing_(pacing),
         viewport_width_(session_->viewport().width), viewport_height_(session_->viewport().height),
         interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
-        software_cursor_(session_->has_software_cursor()){}
+        software_cursor_(session_->has_software_cursor()),
+        control_secondary_click_(session_->maps_control_left_to_secondary_click()){}
     ~PresentedSession()override{
         set_frame_ready_handler({});
         {std::lock_guard lock(mutex_);stopping_=true;}
@@ -90,6 +92,7 @@ public:
     }
     host::FrameClock::duration frame_interval()const noexcept override{return interval_;}
     bool has_software_cursor()const noexcept override {return software_cursor_.load(std::memory_order_acquire);}
+    bool maps_control_left_to_secondary_click()const noexcept override {return control_secondary_click_.load(std::memory_order_acquire);}
     bool supports_shared_frames()const noexcept override{return true;}
     bool supports_frame_ready_notifications()const noexcept override{return true;}
     void set_frame_ready_handler(FrameReadyHandler callback)noexcept override{
@@ -116,15 +119,15 @@ public:
     }
     std::optional<host::Frame> advance_frame()override{return take({});}
     std::optional<host::Frame> advance_frame_into(std::span<std::uint8_t> target)override{return take(target);}
-    void pointer_event(host::PointerEvent e)noexcept override{enqueue([e](host::Session& s){s.pointer_event(e);});}
+    void pointer_event(host::PointerEvent e)noexcept override{enqueue([this,e](host::Session& s){s.pointer_event(e);control_secondary_click_.store(s.maps_control_left_to_secondary_click(),std::memory_order_release);});}
     void scroll_event(host::ScrollEvent e)noexcept override{enqueue([e](host::Session& s){s.scroll_event(e);});}
     void key_event(host::KeyEvent e)noexcept override{
         try{
             const std::string characters(e.characters),plain(e.characters_ignoring_modifiers);
-            enqueue([e,characters,plain](host::Session& s)mutable{e.characters=characters;e.characters_ignoring_modifiers=plain;s.key_event(e);});
+            enqueue([this,e,characters,plain](host::Session& s)mutable{e.characters=characters;e.characters_ignoring_modifiers=plain;s.key_event(e);control_secondary_click_.store(s.maps_control_left_to_secondary_click(),std::memory_order_release);});
         }catch(...){fail(std::current_exception());}
     }
-    void input_focus_lost()noexcept override{enqueue([](host::Session& s){s.input_focus_lost();});}
+    void input_focus_lost()noexcept override{enqueue([this](host::Session& s){s.input_focus_lost();control_secondary_click_.store(s.maps_control_left_to_secondary_click(),std::memory_order_release);});}
     void reset_frame_elapsed() noexcept override { reset_clock_.store(true,std::memory_order_release); }
     void observe_display_pulse(host::FrameClock::time_point pulse) noexcept override {
         std::lock_guard lock(mutex_);
@@ -159,6 +162,7 @@ private:
                 viewport_height_.store(packet->viewport.height,std::memory_order_release);
             }
             software_cursor_.store(packet->software_cursor,std::memory_order_release);
+            control_secondary_click_.store(packet->control_secondary_click,std::memory_order_release);
             ++delivered_;
         }
         condition_.notify_all();
@@ -217,6 +221,8 @@ private:
                 if(frame){
                     const auto produced_viewport=frame->viewport.width&&frame->viewport.height?frame->viewport:session_->viewport();
                     packet->software_cursor=session_->has_software_cursor();
+                    packet->control_secondary_click=session_->maps_control_left_to_secondary_click();
+                    control_secondary_click_.store(packet->control_secondary_click,std::memory_order_release);
                     packet->commit=frame->commit;
                     packet->viewport=produced_viewport;
                     if(frame->scene)packet->scene=*frame->scene;
@@ -251,6 +257,7 @@ private:
     host::FrameClock::duration interval_;
     const std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_;
     std::atomic<bool> software_cursor_;
+    std::atomic<bool> control_secondary_click_;
     std::atomic<bool> reset_clock_{false};
     DisplayCameraClock camera_clock_;
     mutable std::mutex mutex_;
