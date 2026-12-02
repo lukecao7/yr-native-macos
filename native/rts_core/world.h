@@ -231,7 +231,9 @@ struct SideState {
     Cell rally;
     std::vector<Production> queue;
     std::vector<EntityId> selected;
-    std::array<std::vector<EntityId>, 9> groups;
+    // Slots 0–8 retain the save order for keys 1–9. Key 0 uses the extra slot.
+    static constexpr unsigned zero_group_index = 9;
+    std::array<std::vector<EntityId>, zero_group_index + 1> groups;
     std::optional<AiMemory> ai;
 };
 
