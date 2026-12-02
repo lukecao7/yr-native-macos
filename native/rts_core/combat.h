@@ -9,7 +9,12 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace coastal::rts {
 
@@ -50,6 +55,18 @@ struct PreparedMoveStep {
     std::optional<Cell> next;
 };
 
+inline constexpr int route_region_extent = 4;
+
+// A profile gives a nonnegative entry cost for each row-major 4x4 region,
+// including partial regions at the map edges. A cardinal cell step costs
+// 1000. Crossing a region boundary adds the destination region's entry cost.
+using RegionRouteProfile = std::vector<std::uint32_t>;
+
+struct RegionRouteMover {
+    EntityId owner = no_entity;
+    std::size_t profile = 0;
+};
+
 class Navigator {
 public:
     explicit Navigator(unsigned threads = 1, bool measure = false);
@@ -59,6 +76,13 @@ public:
         return side_index(side) < visible_houses_ ? std::span<const std::uint8_t>{visible_[side_index(side)]} : std::span<const std::uint8_t>{};
     }
     navigation::FlowCache::Stats flow_stats() const noexcept { return cache_.stats(); }
+
+    // Replaces the optional routing inputs for this World and its current
+    // step. Movers identify a profile by its index in the supplied list.
+    // Empty or all-zero profiles and unlisted movers use ordinary routes.
+    // Stage before owner queries or tick(), outside worker dispatch.
+    void stage_region_routes(const World&, std::vector<RegionRouteProfile>,
+                             std::vector<RegionRouteMover>);
 
     // Owner-thread entry points retained for path queries and focused tests.
     void prepare(const World& world);
@@ -113,11 +137,12 @@ public:
     // downhill route steps in next()'s stable cost order, ignoring mobile
     // and transient occupancy. Terrain, obstacle/building blockers, imported
     // travel edges and static diagonal side cells retain normal constraints.
-    // The world is unchanged; cold goals may populate the shared FlowCache.
+    // An owner selects its staged routing profile. Cold goals may populate
+    // the corresponding cache.
     // Call prepare(world) after any topology change and outside worker reads.
     // Only out[0..returned_count) is written; the count is at most out.size().
     std::size_t ranked_static_steps(const World& world, Cell from, Cell goal,
-                                    std::array<Cell, 8>& out);
+                                    std::array<Cell, 8>& out, EntityId owner = no_entity);
 
 private:
     friend void tick_combat(World& world, Navigator& navigator);
@@ -138,6 +163,21 @@ private:
     };
     void prepare_bodies(const World& world);
     void prepare_transient(const Map& map);
+    using RegionFieldKey = std::pair<int, std::size_t>;
+    using RegionField = std::vector<std::int64_t>;
+    std::optional<std::size_t> region_profile(const World&, EntityId) const noexcept;
+    const RegionField* find_region_field(RegionFieldKey) const noexcept;
+    const RegionField& build_region_field(RegionFieldKey);
+    void sample_region_field(std::size_t profile, const RegionField&, std::span<const int>,
+                             std::array<std::int64_t, 9>& distances,
+                             std::array<std::int64_t, 9>& entry_costs) const noexcept;
+    const World* region_world_ = nullptr;
+    std::uint64_t region_step_ = 0;
+    int region_map_width_ = 0;
+    int region_map_height_ = 0;
+    std::vector<RegionRouteProfile> region_profiles_;
+    std::vector<RegionRouteMover> region_movers_;
+    std::map<RegionFieldKey, RegionField> region_fields_;
     navigation::FlowCache cache_;
     std::vector<MobileOccupant> transient_occupants_;
     std::vector<TransientCell> transient_cells_;
