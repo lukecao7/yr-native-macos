@@ -55,10 +55,14 @@ struct Packet {
     std::vector<std::uint8_t> pixels;
     std::optional<coastal::rts::view3d::SceneFrame> scene;
 };
+constexpr std::uint64_t packed_viewport(host::Viewport viewport) noexcept {
+    return (std::uint64_t(viewport.width) << 32) | viewport.height;
+}
+
 class PresentedSession final:public host::Session {
 public:
     PresentedSession(std::unique_ptr<host::Session> session, ProducerPacing pacing):session_(std::move(session)), pacing_(pacing),
-        viewport_width_(session_->viewport().width), viewport_height_(session_->viewport().height),
+        viewport_(packed_viewport(session_->viewport())),
         interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
         software_cursor_(session_->has_software_cursor()),
         control_secondary_click_(session_->maps_control_left_to_secondary_click()){}
@@ -77,7 +81,8 @@ public:
         }catch(...){}
     }
     host::Viewport viewport()const noexcept override{
-        return {viewport_width_.load(std::memory_order_acquire), viewport_height_.load(std::memory_order_acquire)};
+        const auto packed = viewport_.load(std::memory_order_acquire);
+        return {std::uint32_t(packed >> 32), std::uint32_t(packed)};
     }
     host::Viewport next_frame_viewport()const noexcept override{
         std::lock_guard lock(mutex_);
@@ -158,8 +163,7 @@ private:
             }
             packet=std::move(ready_.front());ready_.pop_front();
             if(packet->viewport.width&&packet->viewport.height){
-                viewport_width_.store(packet->viewport.width,std::memory_order_release);
-                viewport_height_.store(packet->viewport.height,std::memory_order_release);
+                viewport_.store(packed_viewport(packet->viewport),std::memory_order_release);
             }
             software_cursor_.store(packet->software_cursor,std::memory_order_release);
             control_secondary_click_.store(packet->control_secondary_click,std::memory_order_release);
@@ -252,8 +256,7 @@ private:
     }
     std::unique_ptr<host::Session> session_;
     const ProducerPacing pacing_;
-    std::atomic<std::uint32_t> viewport_width_;
-    std::atomic<std::uint32_t> viewport_height_;
+    std::atomic<std::uint64_t> viewport_;
     host::FrameClock::duration interval_;
     const std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_;
     std::atomic<bool> software_cursor_;

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -357,6 +358,20 @@ void dynamic_viewport_resize_tracks_fifo(){
         if (!first) std::this_thread::sleep_for(1ms);
     }
     require(first.has_value() && first->viewport == host::Viewport{800, 600}, "first frame should deliver at 800x600");
+    std::promise<void> reading;
+    auto ready = reading.get_future();
+    auto reader = std::async(std::launch::async, [&] {
+        reading.set_value();
+        const auto until = host::FrameClock::now() + 2s;
+        while (host::FrameClock::now() < until) {
+            const auto value = session->viewport();
+            if (value == host::Viewport{1920, 1080}) return true;
+            if (value != host::Viewport{800, 600}) return false;
+            std::this_thread::yield();
+        }
+        return false;
+    });
+    ready.wait();
     session->set_display_metrics(3840, 2160, 2.0);
     const auto deadline2 = host::FrameClock::now() + 2s;
     std::optional<host::Frame> resized;
@@ -371,6 +386,7 @@ void dynamic_viewport_resize_tracks_fifo(){
         }
         if (!candidate) std::this_thread::sleep_for(1ms);
     }
+    require(reader.get(), "concurrent viewport read mixed two framebuffer sizes");
     require(resized.has_value() && session->viewport() == host::Viewport{1920, 1080},
             "presented session should propagate dynamic viewport resize through FIFO");
 }
