@@ -704,14 +704,23 @@ bool apply_combat(World& world, const Command& command) {
     case CommandKind::Select:
         select(side, owned_ids(world, command.side, command.units), command.add);
         return true;
-    case CommandKind::AssignGroup:
+    case CommandKind::AssignGroup: {
         if (command.index >= side.groups.size()) return false;
-        side.groups[command.index] = side.selected;
+        auto& group = side.groups[command.index];
+        if (!command.add) group = owned_ids(world, command.side, side.selected);
+        else if (!side.selected.empty()) {
+            group.insert(group.end(), side.selected.begin(), side.selected.end());
+            group = owned_ids(world, command.side, std::move(group));
+        }
         return true;
-    case CommandKind::RecallGroup:
-        if (command.index >= side.groups.size()) return false;
-        select(side, side.groups[command.index], command.add);
+    }
+    case CommandKind::RecallGroup: {
+        if (command.index >= side.groups.size() || side.groups[command.index].empty()) return false;
+        auto members = owned_ids(world, command.side, side.groups[command.index]);
+        if (members.empty()) return false;
+        select(side, std::move(members), command.add);
         return true;
+    }
     case CommandKind::Move:
     case CommandKind::AttackMove:
     case CommandKind::Hold:

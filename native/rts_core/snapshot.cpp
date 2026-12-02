@@ -27,6 +27,8 @@ constexpr std::uint16_t ai_version = 2;
 constexpr std::uint16_t topology_version = 3;
 constexpr std::uint16_t subcell_version = 4;
 constexpr std::uint16_t roster_version = 5;
+// The flag extends only the group row, preserving every base version's fields.
+constexpr std::uint16_t zero_group_flag = 0x8000;
 constexpr std::size_t snapshot_limit = 16 * 1024 * 1024;
 constexpr std::size_t tile_bytes = 4;
 constexpr std::size_t production_bytes = 7;
@@ -445,7 +447,10 @@ std::vector<std::uint8_t> encode_snapshot(const World& world) {
     const auto houses = static_cast<std::uint8_t>(world.house_count());
     const auto version = houses > 2 ? roster_version : has_subcells ? subcell_version :
                          has_topology ? topology_version : has_extension ? ai_version : legacy_version;
-    writer(version);
+    const bool has_zero_group = std::ranges::any_of(world.active_sides(), [](const SideState& side) {
+        return !side.groups[SideState::zero_group_index].empty();
+    });
+    writer(static_cast<std::uint16_t>(version | (has_zero_group ? zero_group_flag : 0)));
     world_fields(writer, world);
     writer(static_cast<std::uint16_t>(world.map.width), static_cast<std::uint16_t>(world.map.height));
     if (version >= roster_version) writer(houses, world.defeated_houses);
@@ -457,7 +462,8 @@ std::vector<std::uint8_t> encode_snapshot(const World& world) {
         writer.count(side.queue);
         for (const Production& item : side.queue) writer(item.kind, item.paid, item.remaining_work);
         write_ids(writer, side.selected);
-        for (const auto& group : side.groups) write_ids(writer, group);
+        const auto count = SideState::zero_group_index + unsigned(has_zero_group);
+        for (const auto& group : std::span{side.groups}.first(count)) write_ids(writer, group);
     }
     writer.count(world.entities);
     for (const Entity& entity : world.entities) entity_fields(writer, entity);
@@ -493,6 +499,8 @@ std::optional<World> decode_snapshot(std::span<const std::uint8_t> bytes, std::s
         Reader reader(body.subspan(signature.size()));
         std::uint16_t version;
         reader(version);
+        const bool has_zero_group = (version & zero_group_flag) != 0;
+        version &= ~zero_group_flag;
         if (version < legacy_version || version > roster_version) {
             throw std::invalid_argument("Unsupported save version.");
         }
@@ -523,7 +531,8 @@ std::optional<World> decode_snapshot(std::span<const std::uint8_t> bytes, std::s
             side.queue.resize(reader.count(SideState::queue_limit, production_bytes));
             for (Production& item : side.queue) reader(item.kind, item.paid, item.remaining_work);
             read_ids(reader, side.selected, World::entity_limit);
-            for (auto& group : side.groups) read_ids(reader, group, World::entity_limit);
+            const auto count = SideState::zero_group_index + unsigned(has_zero_group);
+            for (auto& group : std::span{side.groups}.first(count)) read_ids(reader, group, World::entity_limit);
         }
         world.entities.resize(reader.count(World::entity_limit, entity_bytes));
         for (Entity& entity : world.entities) entity_fields(reader, entity);

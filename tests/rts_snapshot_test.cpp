@@ -262,6 +262,43 @@ void check_ai_codec(const Rules& rules) {
             "Rejected V2 replacement preserves the previous save.");
 }
 
+void check_zero_group(const Rules& rules) {
+    auto world = rich_world(rules);
+    auto& side = world.side(Side::Blue);
+    const auto legacy_bytes = encode_snapshot(world);
+    std::string error;
+    const auto legacy = decode_snapshot(legacy_bytes, error);
+    require(legacy && legacy->side(Side::Blue).groups == side.groups,
+            "A save with nine stored groups leaves the new slot empty.");
+
+    constexpr auto zero = SideState::zero_group_index;
+    Command group{};
+    group.side = Side::Blue;
+    group.index = zero;
+    group.kind = CommandKind::RecallGroup;
+    side.selected = {1};
+    world.apply(group);
+    require(side.selected == std::vector<EntityId>{1},"An empty group preserves the selection.");
+
+    group.kind = CommandKind::AssignGroup;
+    require(world.apply(group),"Assign the selection to key 0.");
+    side.selected = {3};
+    group.add = true;
+    require(world.apply(group) && world.apply(group) &&
+                side.groups[zero] == std::vector<EntityId>{1,3},
+            "Append a selected actor to group 0 without duplicating it.");
+    group.kind = CommandKind::RecallGroup;
+    group.add = false;
+    require(world.apply(group) && side.selected == side.groups[zero],
+            "Recall all members of group 0.");
+
+    const auto bytes = encode_snapshot(world);
+    const auto restored = decode_snapshot(bytes, error);
+    require(restored && restored->side(Side::Blue).groups == side.groups &&
+                encode_snapshot(*restored) == bytes,
+            "The optional tenth slot round-trips along with the first nine slots.");
+}
+
 void check_atomic_save(const Rules& rules) {
     const TemporaryDirectory temp;
     const auto save = temp.path / "test.save";
@@ -342,6 +379,7 @@ int main(int argc, char** argv) {
         if (!rules) throw std::runtime_error(error);
         check_codec(*rules);
         check_ai_codec(*rules);
+        check_zero_group(*rules);
         check_atomic_save(*rules);
         check_replay(*rules);
         std::cout << "RTS snapshot tests passed (V1 and V2 authority, malformed saves, atomic replace, replay)\n";
