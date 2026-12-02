@@ -71,6 +71,9 @@ NSPoint quartz_point(NSPoint point) noexcept {
     BOOL _confinementActive;
     BOOL _scrollGestureActive;
     std::uint64_t _pressedButtons;
+    BOOL _controlSecondaryActive;
+    BOOL _secondaryButtonDown;
+    host::FrameClock::time_point _lastSecondaryClickAt;
     std::optional<EdgeWarp> _edgeWarp;
     id _localPointerMonitor;
     id _globalPointerMonitor;
@@ -91,12 +94,34 @@ NSPoint quartz_point(NSPoint point) noexcept {
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+    (void)event;
+    return nil;
+}
+
+- (void)syncViewportTransition:(host::Viewport)previousViewport {
+    (void)previousViewport;
+    _edgeWarp.reset();
+    _scrollGestureActive = NO;
+    // Avoid stale button bits surviving a dynamic menu->match viewport switch.
+    if (![self systemPointerButtonDown]) {
+        _pressedButtons = 0;
+        _controlSecondaryActive = NO;
+        _secondaryButtonDown = NO;
+    }
+}
+
 - (void)setGameInputSuspended:(BOOL)suspended {
     if (_gameInputSuspended == suspended) return;
     _gameInputSuspended = suspended;
     _edgeWarp.reset();
     _scrollGestureActive = NO;
-    if (suspended) _pressedButtons = 0;
+    if (suspended) {
+        _pressedButtons = 0;
+        _controlSecondaryActive = NO;
+        _secondaryButtonDown = NO;
+        _lastSecondaryClickAt = {};
+    }
     [self syncFrameCursor];
 }
 
@@ -105,6 +130,9 @@ NSPoint quartz_point(NSPoint point) noexcept {
         _edgeWarp.reset();
         _scrollGestureActive = NO;
         _pressedButtons = 0;
+        _controlSecondaryActive = NO;
+        _secondaryButtonDown = NO;
+        _lastSecondaryClickAt = {};
     }
     [super viewWillMoveToWindow:newWindow];
 }
@@ -378,14 +406,41 @@ NSPoint quartz_point(NSPoint point) noexcept {
     NSPoint point;
     if (![self viewportPointForEvent:event point:&point]) return;
 
-    host::PointerEvent input{phase, 0, point.x, point.y, event.modifierFlags};
+    auto modifiers = static_cast<host::InputModifiers>(event.modifierFlags);
+    std::uint32_t number = mouseButton ? button_number(event) : 0;
+    constexpr NSEventModifierFlags tacticalModifiers =
+        NSEventModifierFlagControl | NSEventModifierFlagShift |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    const bool pureControl = (event.modifierFlags & tacticalModifiers) == NSEventModifierFlagControl;
+    if (mouseButton && number == 0) {
+        if (phase == Phase::Down && pureControl && _session->maps_control_left_to_secondary_click()) {
+            _controlSecondaryActive = YES;
+            number = 1;
+            modifiers &= ~static_cast<host::InputModifiers>(NSEventModifierFlagControl);
+        } else if ((phase == Phase::Drag || phase == Phase::Up) && _controlSecondaryActive) {
+            number = 1;
+            modifiers &= ~static_cast<host::InputModifiers>(NSEventModifierFlagControl);
+            if (phase == Phase::Up) _controlSecondaryActive = NO;
+        }
+    }
+
+    host::PointerEvent input{phase, 0, point.x, point.y, modifiers};
     if (mouseButton) {
-        input.button = button_number(event);
+        input.button = number;
         if (input.button >= 64) return;
         const auto button = std::uint64_t{1} << input.button;
         if (phase == Phase::Down) _pressedButtons |= button;
         else if (!(_pressedButtons & button)) return;
         if (phase == Phase::Up) _pressedButtons &= ~button;
+        if (input.button == 1) {
+            if (phase == Phase::Down) {
+                _secondaryButtonDown = YES;
+                _lastSecondaryClickAt = host::FrameClock::now();
+            } else if (phase == Phase::Up) {
+                _secondaryButtonDown = NO;
+                _lastSecondaryClickAt = host::FrameClock::now();
+            }
+        }
         input.click_count = static_cast<std::uint32_t>(event.clickCount);
     }
     _session->pointer_event(input);
@@ -397,10 +452,16 @@ NSPoint quartz_point(NSPoint point) noexcept {
 }
 - (void)mouseDragged:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Drag]; }
 - (void)mouseUp:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Up]; }
-- (void)rightMouseDown:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Down]; }
+- (void)rightMouseDown:(NSEvent*)event {
+    [self.window makeFirstResponder:self];
+    [self forwardPointer:event phase:host::PointerEvent::Phase::Down];
+}
 - (void)rightMouseDragged:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Drag]; }
 - (void)rightMouseUp:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Up]; }
-- (void)otherMouseDown:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Down]; }
+- (void)otherMouseDown:(NSEvent*)event {
+    [self.window makeFirstResponder:self];
+    [self forwardPointer:event phase:host::PointerEvent::Phase::Down];
+}
 - (void)otherMouseDragged:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Drag]; }
 - (void)otherMouseUp:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Up]; }
 - (void)mouseMoved:(NSEvent*)event { [self forwardPointer:event phase:host::PointerEvent::Phase::Move]; }
@@ -409,6 +470,20 @@ NSPoint quartz_point(NSPoint point) noexcept {
 
 - (void)scrollWheel:(NSEvent*)event {
     if (_gameInputSuspended) return;
+    constexpr NSEventModifierFlags anyModifier =
+        NSEventModifierFlagControl | NSEventModifierFlagShift |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    if (event.hasPreciseScrollingDeltas != NO && (event.modifierFlags & anyModifier) == 0) {
+        const auto now = host::FrameClock::now();
+        const bool withinDebounce = _secondaryButtonDown ||
+            (_lastSecondaryClickAt != host::FrameClock::time_point{} &&
+             now >= _lastSecondaryClickAt &&
+             now - _lastSecondaryClickAt <= std::chrono::milliseconds(160));
+        if (withinDebounce &&
+            std::abs(event.scrollingDeltaX) + std::abs(event.scrollingDeltaY) <= 48.0) {
+            return;
+        }
+    }
     constexpr auto active = NSEventPhaseMayBegin | NSEventPhaseBegan | NSEventPhaseChanged | NSEventPhaseStationary;
     _edgeWarp.reset();
     _scrollGestureActive = ((event.phase | event.momentumPhase) & active) != 0;

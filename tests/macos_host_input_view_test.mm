@@ -54,6 +54,7 @@ struct RecordedKey {
 class RecordingSession final : public Session {
 public:
     Viewport viewport() const noexcept override { return viewport_size; }
+    bool maps_control_left_to_secondary_click() const noexcept override { return modern_secondary; }
     FrameClock::duration frame_interval() const noexcept override {
         return std::chrono::milliseconds(16);
     }
@@ -67,6 +68,7 @@ public:
     }
 
     Viewport viewport_size{1024, 768};
+    bool modern_secondary = false;
     std::vector<PointerEvent> pointers;
     std::vector<ScrollEvent> scrolls;
     std::vector<RecordedKey> keys;
@@ -506,6 +508,82 @@ void verify_dynamic_viewport_scaling() {
            "800x600 menu centers cleanly as 4:3 on 4K display");
 }
 
+void verify_trackpad_secondary_and_viewport_sync() {
+    using Phase = PointerEvent::Phase;
+    RecordingSession session;
+    session.modern_secondary = true;
+    CoastalInputView* view = [[CoastalInputView alloc]
+        initWithFrame:NSMakeRect(0, 0, 512, 384) session:&session];
+    expect(view != nil, "Create trackpad test view");
+
+    // 1. Contextual menu must never intercept right-click or Control+click.
+    NSEvent* rightClick = mouse(NSEventTypeRightMouseDown, NSMakePoint(100, 100), 0);
+    NSEvent* ctrlClick = mouse(NSEventTypeLeftMouseDown, NSMakePoint(100, 100), NSEventModifierFlagControl);
+    expect([view menuForEvent:rightClick] == nil, "menuForEvent: returns nil for right-click");
+    expect([view menuForEvent:ctrlClick] == nil, "menuForEvent: returns nil for Control+left-click");
+
+    // 2. Pure Control + Left-Click maps to secondary click (button 1, Control cleared)
+    //    even if Control is released before LeftMouseUp.
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, NSMakePoint(128, 192), NSEventModifierFlagControl)];
+    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, NSMakePoint(130, 192), NSEventModifierFlagControl)];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp, NSMakePoint(130, 192), 0)];
+    expect(session.pointers.size() == 3, "Control+Left sequence delivers down/drag/up");
+    expect_pointer(session.pointers[0], Phase::Down, 1, 256, 384, 0, 1);
+    expect_pointer(session.pointers[1], Phase::Drag, 1, 260, 384, 0, 1);
+    expect_pointer(session.pointers[2], Phase::Up, 1, 260, 384, 0, 1);
+
+    // 3. Ctrl + Right-Click preserves Control for Force Fire; Ctrl + Shift + Right-Click preserves both for Attack Move.
+    [view rightMouseDown:mouse(NSEventTypeRightMouseDown, NSMakePoint(200, 200), NSEventModifierFlagControl)];
+    [view rightMouseUp:mouse(NSEventTypeRightMouseUp, NSMakePoint(200, 200), NSEventModifierFlagControl)];
+    expect_pointer(session.pointers[3], Phase::Down, 1, 400, 368, NSEventModifierFlagControl, 1);
+    expect_pointer(session.pointers[4], Phase::Up, 1, 400, 368, NSEventModifierFlagControl, 1);
+
+    const auto ctrlShift = NSEventModifierFlagControl | NSEventModifierFlagShift;
+    [view rightMouseDown:mouse(NSEventTypeRightMouseDown, NSMakePoint(200, 200), ctrlShift)];
+    [view rightMouseUp:mouse(NSEventTypeRightMouseUp, NSMakePoint(200, 200), ctrlShift)];
+    expect_pointer(session.pointers[5], Phase::Down, 1, 400, 368, ctrlShift, 1);
+    expect_pointer(session.pointers[6], Phase::Up, 1, 400, 368, ctrlShift, 1);
+
+    // 4. Two-finger click trackpad scroll debounce absorbs tiny unmodified precise scroll jitter immediately after RMB.
+    CGEventRef jitterCg = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 2, 3, -2);
+    CGEventSetIntegerValueField(jitterCg, kCGScrollWheelEventScrollPhase, kCGScrollPhaseChanged);
+    CGEventSetFlags(jitterCg, 0);
+    NSEvent* jitter = [NSEvent eventWithCGEvent:jitterCg];
+    CFRelease(jitterCg);
+    const auto scrollsBefore = session.scrolls.size();
+    [view scrollWheel:jitter];
+    expect(session.scrolls.size() == scrollsBefore, "Micro-scroll right after two-finger click is debounced");
+
+    // Modified scroll (Ctrl+wheel zoom) is never suppressed.
+    [view scrollWheel:wheel(kCGScrollEventUnitPixel, kCGScrollPhaseChanged, kCGMomentumScrollPhaseNone)];
+    expect(session.scrolls.size() == scrollsBefore + 1, "Control+scroll zoom bypasses two-finger click debounce");
+
+    // 5. Classic mode (modern_secondary = false) keeps Control + Left-Click as button 0 + Control.
+    session.modern_secondary = false;
+    const auto beforeClassic = session.pointers.size();
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, NSMakePoint(128, 192), NSEventModifierFlagControl)];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp, NSMakePoint(128, 192), NSEventModifierFlagControl)];
+    expect(session.pointers.size() == beforeClassic + 2, "Classic Control+Left delivers down/up");
+    expect_pointer(session.pointers[beforeClassic], Phase::Down, 0, 256, 384, NSEventModifierFlagControl, 1);
+    expect_pointer(session.pointers[beforeClassic + 1], Phase::Up, 0, 256, 384, NSEventModifierFlagControl, 1);
+
+    // 6. Dynamic viewport switch (800x600 -> 1920x1080) clears stuck buttons and maps cleanly.
+    session.modern_secondary = true;
+    session.viewport_size = {800, 600};
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, NSMakePoint(100, 100), 0)];
+    session.viewport_size = {1920, 1080};
+    [view setFrame:NSMakeRect(0, 0, 960, 540)];
+    [view syncViewportTransition:{800, 600}];
+    const auto beforeOrphan = session.pointers.size();
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp, NSMakePoint(100, 100), 0)];
+    expect(session.pointers.size() == beforeOrphan, "Orphan release after viewport resize is dropped cleanly");
+    [view rightMouseDown:mouse(NSEventTypeRightMouseDown, NSMakePoint(480, 270), 0)];
+    [view rightMouseUp:mouse(NSEventTypeRightMouseUp, NSMakePoint(480, 270), 0)];
+    expect(session.pointers.size() == beforeOrphan + 2, "Fresh right-click after 4K viewport switch arrives");
+    expect_pointer(session.pointers[beforeOrphan], Phase::Down, 1, 960, 540, 0, 1);
+    expect_pointer(session.pointers[beforeOrphan + 1], Phase::Up, 1, 960, 540, 0, 1);
+}
+
 }  // namespace
 
 int main() {
@@ -521,6 +599,7 @@ int main() {
             verify_initial_window_sizes();
             verify_aspect_fit_and_suspension();
             verify_dynamic_viewport_scaling();
+            verify_trackpad_secondary_and_viewport_sync();
             verify_windowless_pointer_location();
             verify_confined_edge_recovery();
             replay_scroll(view, session);
