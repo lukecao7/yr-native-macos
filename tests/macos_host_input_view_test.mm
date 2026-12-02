@@ -461,6 +461,12 @@ void replay_keys(CoastalInputView* view, RecordingSession& session) {
 void verify_tracking(CoastalInputView* view) {
     [view updateTrackingAreas];
     [view updateTrackingAreas];
+    const auto first = mouse(NSEventTypeRightMouseDown, NSMakePoint(30,30), 0);
+    expect([view acceptsFirstMouse:first], "The click that activates the window is accepted");
+    [view setGameInputSuspended:YES];
+    expect([view gameInputSuspended], "Loss of focus suspends input");
+    [view setGameInputSuspended:NO];
+    expect(![view gameInputSuspended], "A focused window receives input before pointer confinement");
     const auto needed = NSTrackingInVisibleRect | NSTrackingActiveInKeyWindow |
                         NSTrackingMouseEnteredAndExited | NSTrackingEnabledDuringMouseDrag;
     expect(view.acceptsFirstResponder && view.trackingAreas.count == 1 &&

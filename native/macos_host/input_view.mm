@@ -94,6 +94,13 @@ NSPoint quartz_point(NSPoint point) noexcept {
 
 - (BOOL)acceptsFirstResponder { return YES; }
 
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    (void)event;
+    return YES;
+}
+
+- (BOOL)gameInputSuspended { return _gameInputSuspended; }
+
 - (NSMenu*)menuForEvent:(NSEvent*)event {
     (void)event;
     return nil;

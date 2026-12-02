@@ -699,19 +699,24 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 
 - (void)syncPointerConfinement {
     [_canvas layoutSubtreeIfNeeded];
-    const bool eligible = !_stressWindow && !_stopped && !_initiallyFull && !_changingWindowMode && _focusAllowed &&
+    const bool acceptsInput = !_stressWindow && !_stopped && !_changingWindowMode && _focusAllowed &&
         NSApp.isActive && !NSApp.modalWindow && _window.isKeyWindow && _window.visible &&
         !_window.miniaturized && (_window.occlusionState & NSWindowOcclusionStateVisible);
-    if (!eligible) {
-        if ([_surface pointerConfinementActive]) [self suspendPointerInput];
+    if (!acceptsInput) {
+        if ([_surface pointerConfinementActive] || (!_stressWindow && ![_surface gameInputSuspended]))
+            [self suspendPointerInput];
+        return;
+    }
+    if ([_surface gameInputSuspended]) {
+        [_surface setGameInputSuspended:NO];
+        [_surface refreshPointerPosition];
+    }
+    if (_initiallyFull) {
+        [_surface setPointerConfinementEnabled:NO];
         return;
     }
     if (![_surface pointerConfinementActive] && host::interactive_ui_action(true) == host::InitialWindowAction::Show) {
         [_surface setPointerConfinementEnabled:YES];
-        if ([_surface pointerConfinementActive]) {
-            [_surface setGameInputSuspended:NO];
-            [_surface refreshPointerPosition];
-        }
     }
     [_surface updateConstrainedPointer];
 }
