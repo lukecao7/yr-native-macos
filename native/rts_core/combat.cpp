@@ -7,8 +7,10 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <queue>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -17,6 +19,15 @@ namespace coastal::rts {
 namespace {
 
 constexpr int minimum_flow_extent = 8;
+
+int region_count(int extent) noexcept {
+    return (extent + route_region_extent - 1) / route_region_extent;
+}
+
+int region_index(int index, int stride, int columns) noexcept {
+    return (index / stride / route_region_extent) * columns +
+           (index % stride / route_region_extent);
+}
 
 int grid_distance(Cell a, Cell b) {
     return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
@@ -152,6 +163,7 @@ struct MoveChoices {
 struct Intent {
     RouteTargets goals;
     MoveChoices moves;
+    std::optional<std::size_t> region_profile;
     EntityId target = no_entity;
     Cell target_position;
     bool engaged = false;
@@ -191,8 +203,8 @@ MoveChoices rank_moves(const FlowGrid& grid, Cell from, const RouteTargets& targ
 
     std::array<int, 9> cells{};
     std::array<std::int32_t, 9> edge_costs{};
-    std::array<std::int32_t, 9> costs;
-    constexpr auto unreachable = std::numeric_limits<std::int32_t>::max();
+    std::array<std::int64_t, 9> costs;
+    constexpr auto unreachable = std::numeric_limits<std::int64_t>::max();
     costs.fill(unreachable);
     cells[0] = grid.index(from);
     std::size_t count = 1;
@@ -207,9 +219,10 @@ MoveChoices rank_moves(const FlowGrid& grid, Cell from, const RouteTargets& targ
     if (count == 1) return choices;
 
     const std::span<const int> indexes(cells.data(), count);
-    std::array<std::int32_t, 9> values{};
+    std::array<std::int64_t, 9> values{};
     for (std::size_t goal = 0; goal < targets.count; ++goal) {
-        if (!sample(targets.handles[goal], indexes, values)) {
+        std::array<std::int64_t, 9> entry_costs{};
+        if (!sample(targets.handles[goal], indexes, values, entry_costs)) {
             choices.incomplete = true;
             continue;
         }
@@ -217,7 +230,7 @@ MoveChoices rank_moves(const FlowGrid& grid, Cell from, const RouteTargets& targ
         if (values[0] < 0) continue;
         for (std::size_t i = 1; i < count; ++i) {
             if (values[i] >= 0 && (values[i] < values[0] || (allow_equal && values[i] == values[0]))) {
-                costs[i] = std::min(costs[i], edge_costs[i] + values[i]);
+                costs[i] = std::min(costs[i], edge_costs[i] + entry_costs[i] + values[i]);
             }
         }
     }
@@ -232,7 +245,7 @@ MoveChoices rank_moves(const FlowGrid& grid, Cell from, const RouteTargets& targ
 }
 
 bool sample_field(const navigation::FlowCache& cache, int handle, std::span<const int> cells,
-                  std::array<std::int32_t, 9>& values) {
+                  std::array<std::int64_t, 9>& values) {
     const auto* field = cache.find(handle);
     if (!field) return false;
     for (std::size_t i = 0; i < cells.size(); ++i) values[i] = field->distance[cells[i]];
@@ -240,7 +253,7 @@ bool sample_field(const navigation::FlowCache& cache, int handle, std::span<cons
 }
 
 bool sample_route(navigation::FlowCache& cache, int handle, std::span<const int> cells,
-                  std::array<std::int32_t, 9>& values) {
+                  std::array<std::int64_t, 9>& values) {
     if (sample_field(cache, handle, cells, values)) return true;
     const std::vector<int> query(cells.begin(), cells.end());
     std::vector<std::int32_t> distances;
@@ -343,6 +356,7 @@ void prepare_routes(navigation::FlowCache& cache, const std::vector<Intent>& int
                     unsigned threads) {
     std::vector<int> handles;
     for (const auto& intent : intents) {
+        if (intent.region_profile) continue;
         const auto& goals = intent.goals;
         handles.insert(handles.end(), goals.handles.begin(), goals.handles.begin() + goals.count);
     }
@@ -415,6 +429,107 @@ void commit_intents(World& world, const std::vector<Intent>& intents,
 Navigator::Navigator(unsigned threads, bool measure)
     : cache_(128U * 1024U * 1024U), workers_(threads, measure) {
     profile_.set_enabled(measure);
+}
+
+void Navigator::stage_region_routes(const World& world, std::vector<RegionRouteProfile> profiles,
+                                    std::vector<RegionRouteMover> movers) {
+    const auto width = world.map.width;
+    const auto height = world.map.height;
+    if (width <= 0 || width > Map::max_dimension || height <= 0 || height > Map::max_dimension)
+        throw std::invalid_argument("The regional route map has invalid dimensions.");
+
+    const auto count = std::size_t(region_count(width)) * region_count(height);
+    for (auto& profile : profiles) {
+        if (profile.empty()) continue;
+        if (profile.size() != count)
+            throw std::invalid_argument("A regional route profile has the wrong number of regions.");
+        if (std::all_of(profile.begin(), profile.end(), [](auto cost) { return cost == 0; }))
+            profile.clear();
+    }
+    std::sort(movers.begin(), movers.end(), [](const auto& a, const auto& b) { return a.owner < b.owner; });
+    EntityId previous = no_entity;
+    for (const auto& mover : movers) {
+        if (mover.owner == previous || mover.profile >= profiles.size())
+            throw std::invalid_argument("A regional route mover needs a unique ID and valid profile.");
+        previous = mover.owner;
+    }
+
+    if (region_world_ != &world || region_map_width_ != width || region_map_height_ != height ||
+        region_profiles_ != profiles)
+        region_fields_.clear();
+    region_world_ = &world;
+    region_step_ = world.step;
+    region_map_width_ = width;
+    region_map_height_ = height;
+    region_profiles_ = std::move(profiles);
+    region_movers_ = std::move(movers);
+}
+
+std::optional<std::size_t> Navigator::region_profile(const World& world, EntityId owner) const noexcept {
+    if (!owner || region_movers_.empty() || region_world_ != &world || region_step_ != world.step ||
+        region_map_width_ != world.map.width || region_map_height_ != world.map.height)
+        return std::nullopt;
+    const auto mover = std::lower_bound(region_movers_.begin(), region_movers_.end(), owner,
+        [](const RegionRouteMover& route, EntityId id) { return route.owner < id; });
+    if (mover == region_movers_.end() || mover->owner != owner || region_profiles_[mover->profile].empty())
+        return std::nullopt;
+    return mover->profile;
+}
+
+const Navigator::RegionField* Navigator::find_region_field(RegionFieldKey key) const noexcept {
+    const auto field = region_fields_.find(key);
+    return field == region_fields_.end() ? nullptr : &field->second;
+}
+
+const Navigator::RegionField& Navigator::build_region_field(RegionFieldKey key) {
+    if (const auto* field = find_region_field(key)) return *field;
+    const auto [goal, profile] = key;
+    const int stride = std::max(minimum_flow_extent, width_);
+    const int flow_height = std::max(minimum_flow_extent, height_);
+    const int columns = region_count(width_);
+    const auto& costs = region_profiles_[profile];
+
+    // Search backwards on the prepared topology. The forward edge pays for
+    // entering the current region, even when the step crosses diagonally.
+    RegionField field(blocked_.size(), -1);
+    using Node = std::pair<std::int64_t, int>;
+    std::priority_queue<Node, std::vector<Node>, std::greater<>> pending;
+    field[goal] = 0;
+    pending.emplace(0, goal);
+    while (!pending.empty()) {
+        const auto distance = pending.top().first;
+        const auto cell = pending.top().second;
+        pending.pop();
+        if (field[cell] != distance) continue;
+        const int region = region_index(cell, stride, columns);
+        navigation::detail::for_flow_neighbour(stride, flow_height, blocked_, cell,
+            [&](int previous, std::int32_t edge) {
+                const bool enters_region = region_index(previous, stride, columns) != region;
+                const auto candidate = distance + edge + (enters_region ? costs[region] : 0);
+                if (field[previous] >= 0 && candidate >= field[previous]) return;
+                field[previous] = candidate;
+                pending.emplace(candidate, previous);
+            }, edges_);
+    }
+
+    constexpr std::size_t field_budget = 32U * 1024U * 1024U;
+    const auto field_bytes = field.size() * sizeof(RegionField::value_type);
+    if (!region_fields_.empty() && region_fields_.size() >= field_budget / field_bytes)
+        region_fields_.erase(region_fields_.begin());
+    return region_fields_.emplace(key, std::move(field)).first->second;
+}
+
+void Navigator::sample_region_field(std::size_t profile, const RegionField& field, std::span<const int> cells,
+                                    std::array<std::int64_t, 9>& distances,
+                                    std::array<std::int64_t, 9>& entry_costs) const noexcept {
+    const int stride = std::max(minimum_flow_extent, width_);
+    const int columns = region_count(width_);
+    const int source = region_index(cells[0], stride, columns);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        distances[i] = field[cells[i]];
+        const int region = region_index(cells[i], stride, columns);
+        if (region != source) entry_costs[i] = region_profiles_[profile][region];
+    }
 }
 
 void Navigator::set_obstacle_mask(std::span<const std::uint8_t> mask) {
@@ -639,6 +754,7 @@ void Navigator::prepare(const World& world) {
     const bool updated = size_changed ? cache_.configure(flow_width, flow_height, blocked, revision, error,edges)
                                       : cache_.set_grid(blocked, revision, error,edges);
     if (!updated) throw std::runtime_error(error);
+    region_fields_.clear();
     width_ = map.width;
     height_ = map.height;
     revision_ = revision;
@@ -663,8 +779,11 @@ std::optional<Cell> Navigator::next(const World& world, Cell from, Cell goal, En
         return !world.free_at(cell) || transient_occupied(cell, owner);
     };
     const auto routes = route_targets(grid, from, goal, occupied);
-    const auto sample = [&](int handle, std::span<const int> cells, auto& values) {
-        return sample_route(cache_, handle, cells, values);
+    const auto profile = region_profile(world, mover ? mover->id : no_entity);
+    const auto sample = [&](int handle, std::span<const int> cells, auto& values, auto& entry_costs) {
+        if (!profile) return sample_route(cache_, handle, cells, values);
+        sample_region_field(*profile, build_region_field({handle, *profile}), cells, values, entry_costs);
+        return true;
     };
     const auto crossed = [&](Cell a, Cell b) {
         return transient_crossed(a, b, owner) || !prepared_step_allowed(owner, b);
@@ -681,7 +800,7 @@ std::optional<Cell> Navigator::next(const World& world, Cell from, Cell goal, En
 }
 
 std::size_t Navigator::ranked_static_steps(const World& world, Cell from, Cell goal,
-                                          std::array<Cell, 8>& out) {
+                                          std::array<Cell, 8>& out, EntityId owner) {
     const Map& map = world.map;
     if (blocked_.empty() || map.width != width_ || map.height != height_) return 0;
 
@@ -689,9 +808,12 @@ std::size_t Navigator::ranked_static_steps(const World& world, Cell from, Cell g
                         std::max(minimum_flow_extent, height_)};
     const auto mobile_occupied = [](Cell) { return false; };
     const auto routes = route_targets(grid, from, goal, mobile_occupied);
+    const auto profile = region_profile(world, owner && world.find(owner) ? owner : no_entity);
     const auto choices = rank_moves(grid, from, routes, mobile_occupied,
-        [&](int handle, std::span<const int> cells, auto& values) {
-            return sample_route(cache_, handle, cells, values);
+        [&](int handle, std::span<const int> cells, auto& values, auto& entry_costs) {
+            if (!profile) return sample_route(cache_, handle, cells, values);
+            sample_region_field(*profile, build_region_field({handle, *profile}), cells, values, entry_costs);
+            return true;
         }, [](Cell, Cell) { return false; });
     std::copy_n(choices.cells.begin(), choices.count, out.begin());
     return choices.count;
@@ -780,13 +902,22 @@ void tick_combat(World& world, Navigator& navigator) {
     const auto lanes = static_cast<unsigned>(std::min<std::size_t>(navigator.workers_.count(), intents.size()));
     const auto vision_rows = lanes == 1 ? std::array{0, snapshot.map.height} : vision_extent(snapshot);
     const auto& prepared_cache = std::as_const(navigator.cache_);
-    const auto evaluate_move = [&](Intent& intent, const Entity& unit) {
+    const auto evaluate_move = [&](Intent& intent, const Entity& unit, bool allow_build) {
         const auto destination_occupied = [&](Cell cell) {
             if (unit.subcell == whole_cell) return occupied(cell) || navigator.transient_occupied(cell, unit.id);
             return !navigator.prepared_slots(cell).reserve(unit.subcell, unit.side);
         };
-        const auto sample = [&](int handle, std::span<const int> cells, auto& values) {
-            return sample_field(prepared_cache, handle, cells, values);
+        const auto sample = [&](int handle, std::span<const int> cells, auto& values, auto& entry_costs) {
+            if (!intent.region_profile) {
+                return allow_build ? sample_route(navigator.cache_, handle, cells, values)
+                                   : sample_field(prepared_cache, handle, cells, values);
+            }
+            const auto profile = *intent.region_profile;
+            const Navigator::RegionFieldKey key{handle, profile};
+            const auto* field = allow_build ? &navigator.build_region_field(key) : navigator.find_region_field(key);
+            if (!field) return false;
+            navigator.sample_region_field(profile, *field, cells, values, entry_costs);
+            return true;
         };
         const auto crossed = [&](Cell a, Cell b) {
             return navigator.transient_crossed(a, b, unit.id) || !navigator.prepared_step_allowed(unit.id, b);
@@ -819,7 +950,10 @@ void tick_combat(World& world, Navigator& navigator) {
                     const auto& unit = snapshot.entities[i];
                     auto& intent = intents[i];
                     intent = plan_unit(snapshot, grid, navigator.spatial_, unit, occupied, navigator);
-                    if (intent.goals.count) evaluate_move(intent, unit);
+                    if (intent.goals.count) {
+                        intent.region_profile = navigator.region_profile(snapshot, unit.id);
+                        evaluate_move(intent, unit, false);
+                    }
                 }
             }
         });
@@ -828,9 +962,12 @@ void tick_combat(World& world, Navigator& navigator) {
         profiling::Scope fields(navigator.profile_, Phase::FlowPrepare);
         prepare_routes(navigator.cache_, intents, navigator.workers_.count());
     }
-    // Cache hits are resolved in the same dispatch as targeting. Only cold
-    // routes need a second dispatch after the owner has prepared the fields.
-    if (std::any_of(intents.begin(), intents.end(), [](const Intent& intent) { return intent.moves.incomplete; })) {
+    // Cache hits are resolved in the same dispatch as targeting. Cold
+    // ordinary routes can use another dispatch after fields are prepared.
+    const auto needs_ordinary_field = [](const Intent& intent) {
+        return intent.moves.incomplete && !intent.region_profile;
+    };
+    if (std::any_of(intents.begin(), intents.end(), needs_ordinary_field)) {
         profiling::Scope workers(navigator.profile_, Phase::WorkersWall);
         constexpr std::size_t chunk_size = 32;
         std::atomic<std::size_t> next{0};
@@ -840,32 +977,18 @@ void tick_combat(World& world, Navigator& navigator) {
                 if (begin >= intents.size()) break;
                 const auto end = std::min(intents.size(), begin + chunk_size);
                 for (auto i = begin; i < end; ++i) {
-                    if (intents[i].moves.incomplete) evaluate_move(intents[i], snapshot.entities[i]);
+                    if (needs_ordinary_field(intents[i]))
+                        evaluate_move(intents[i], snapshot.entities[i], false);
                 }
             }
         });
     }
 
-    // Capped fields can be sampled exactly by the owner once all shared
-    // readers have joined, even if that cold query evicts another field.
-    for (std::size_t i = 0; i < intents.size(); ++i) {
-        auto& intent = intents[i];
-        if (!intent.moves.incomplete) continue;
-        const auto& unit = snapshot.entities[i];
-        const auto destination_occupied = [&](Cell cell) {
-            if (unit.subcell == whole_cell) return occupied(cell) || navigator.transient_occupied(cell, unit.id);
-            return !navigator.prepared_slots(cell).reserve(unit.subcell, unit.side);
-        };
-        const auto sample = [&](int handle, std::span<const int> cells, auto& values) {
-            return sample_route(navigator.cache_, handle, cells, values);
-        };
-        const auto crossed = [&](Cell a, Cell b) {
-            return navigator.transient_crossed(a, b, unit.id) || !navigator.prepared_step_allowed(unit.id, b);
-        };
-        intent.moves = rank_moves(grid, unit.position, intent.goals, destination_occupied, sample, crossed);
-        if (!intent.moves.count && !intent.moves.incomplete && leads_closed_goal_cycle(snapshot, grid, unit, navigator))
-            intent.moves = rank_moves(grid, unit.position, intent.goals, destination_occupied, sample, crossed, true);
-    }
+    // The owner builds missing weighted fields and can sample capped ordinary
+    // fields after all readers have joined. Stable intent order also makes
+    // cache eviction deterministic.
+    for (std::size_t i = 0; i < intents.size(); ++i)
+        if (intents[i].moves.incomplete) evaluate_move(intents[i], snapshot.entities[i], true);
     profiling::Scope commit(navigator.profile_, Phase::Commit);
     commit_intents(world, intents, navigator.spatial_, navigator.work_, navigator);
     navigator.profile_.add(profiling::Counter::Ticks);
