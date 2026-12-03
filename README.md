@@ -57,6 +57,8 @@ xcrun clang -Wno-deprecated-declarations tests/macos_host_display_period.c -fram
 
 需要为固定刷新屏排定下一次呈现时，可以调用 `fixed_presentation_cutoff(output, period, scheduled)`。三个参数都以秒为单位，`output` 和 `scheduled` 分别取同一主机时钟下的 CoreVideo 刷新时间与 GPU 调度时间，`period` 取有效的正刷新周期。函数按显示器的刷新节奏向前寻找截止时刻，给提交至少留一个完整周期。实际画面何时上屏仍由 Metal 的 `presentedTime` 回读。 [计算接口](native/macos_host/fixed_presentation_clock.h) · [边界测试](tests/macos_host_display_clock_test.cpp)
 
+交互画面可用 `low_latency_presentation_cutoff(output, period, scheduled)` 计算更早的候选截止时刻。它沿用相同的刷新相位，给提交留出至少四分之一个刷新周期。在 60 Hz 屏上约为 4.17 毫秒。两种接口都只计算时间，实际输入响应和漏帧仍需在真实窗口中测量。
+
 检查一次操作实际显示了哪些 2D 帧时，在启动前把 `COASTAL_FRAME_BURST_DIR` 设为当前用户专用空目录的绝对路径，预先创建权限为 `0600`、长度为 16 字节的 `burst-gate.bin`，初始内容全为零。测试程序用本机字节序的两个 64 位无符号整数写入采样起止时刻，采用 `mach_absolute_time()` 的时钟单位，先写结束再写开始。宿主退出后，可从新建的 `presented-frames/native-bursts.jsonl` 查到每帧的提交序号、Metal 实际显示时刻和像素偏移。`native-bursts.rgba` 按表中偏移保存分别收到显示回调的 RGBA8 源帧。每条提交的 `callbackReceived` 表明导出前是否收到回调。显示时刻为零或回调尚未返回时，相应条目的像素字节数为零。采样内存上限为 896 MiB，表头的 `missedSamples` 记录超过上限等原因导致的漏采数。每次运行使用新目录。
 
 以下命令用自制档案启动测试窗口。左键拖动绘制选框，Shift、Ctrl、Cmd 会改变边框颜色。右键清除选框并移动色块，空格切换色块颜色，滚轮平移，Ctrl 加滚轮缩放，指针靠近窗口边缘时平移。按 Cmd+Q 退出。

@@ -4,12 +4,35 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <limits>
 
 using coastal::macos_host::DisplayClock;
 using coastal::macos_host::PresentedFrame;
 
+static void test_interactive_cutoffs() {
+    constexpr double output = 791234.0;
+    constexpr double tolerance = 1e-9;
+    for (const auto rate : std::array{50, 60, 120, 144}) {
+        const auto period = 1.0 / rate;
+        for (int step = -16; step <= 64; ++step) {
+            const auto scheduled = output + step * period / 16;
+            const auto cutoff = coastal::macos_host::low_latency_presentation_cutoff(output, period, scheduled);
+            const auto first_cutoff = output - period * 0.5;
+            const auto minimum_lead = period * 0.25;
+            assert(cutoff >= first_cutoff - tolerance);
+            assert(cutoff >= scheduled + minimum_lead - tolerance);
+            assert(cutoff <= coastal::macos_host::fixed_presentation_cutoff(output, period, scheduled) + tolerance);
+            assert(std::abs((cutoff - first_cutoff) / period -
+                             std::round((cutoff - first_cutoff) / period)) < 1e-7);
+            if (cutoff > first_cutoff + tolerance)
+                assert(cutoff - period <= scheduled + minimum_lead + tolerance);
+        }
+    }
+}
+
 int main() {
+    test_interactive_cutoffs();
     // A binary-exact period pins the boundary where another scan becomes necessary.
     using coastal::macos_host::fixed_presentation_cutoff;
     constexpr double output = 64., period = 1. / 64.;

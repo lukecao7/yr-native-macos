@@ -14,4 +14,13 @@ inline double fixed_presentation_cutoff(double output, double period, double sch
     return first + periods * period;
 }
 
+// Choose the earliest achievable scan on the same physical CV phase.
+// The midpoint tolerates independent clock error. An additional quarter refresh
+// ahead of that midpoint leaves time for this scheduled command to run.
+inline double low_latency_presentation_cutoff(double output, double period, double scheduled) noexcept {
+    const auto first = output - 0.5 * period;
+    const auto periods = std::max(0.0, std::ceil((scheduled + 0.25 * period - first) / period));
+    return first + periods * period;
+}
+
 } // namespace coastal::macos_host
