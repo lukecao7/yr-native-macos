@@ -3,6 +3,7 @@
 #import "metal_scene.h"
 #include "display_confirmation.h"
 #include "presented_trace.h"
+#include "presented_frame_bursts.h"
 #include "viewport_geometry.h"
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -258,6 +259,7 @@ private:
     CoastalMetalScene* _scene;
     std::array<FrameBuffer, buffer_count> _buffers;
     std::shared_ptr<PresentationHistory> _history;
+    std::unique_ptr<host::PresentedFrameBursts> _frameBursts;
     std::shared_ptr<host::DisplayConfirmation> _pendingDisplay;
     host::Viewport _viewport;
     std::size_t _byteCount;
@@ -314,6 +316,8 @@ private:
         _layer.colorspace = space;
         CGColorSpaceRelease(space);
         _history = std::make_shared<PresentationHistory>();
+        if (const auto* directory = host::FrameBurstGate::output_directory())
+            _frameBursts = std::make_unique<host::PresentedFrameBursts>(directory);
         if (const char* path = std::getenv("COASTAL_PRESENTED_TRACE"); path && path[0] == '/') {
             _presentedTracePath = path;
             _history->enable_drawable_trace();
@@ -477,10 +481,12 @@ private:
         if (!scene && commit.requires_display_confirmation)
             _pendingDisplay = std::make_shared<host::DisplayConfirmation>(commit.index);
         const auto confirmation = _pendingDisplay;
+        const auto sampled = _frameBursts ? _frameBursts->sample(frame) : nullptr;
         [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
             const auto callback_time = observation ? CACurrentMediaTime() : 0.;
             const auto presented_time = shown.presentedTime;
             history->record(presented_time, scene, commit, observation, callback_time);
+            if (sampled) sampled->presented(presented_time);
             if (confirmation) confirmation->complete(presented_time);
         }];
     }
@@ -508,6 +514,8 @@ private:
 }
 
 - (host::MetalMetrics)metrics {
+    if (_finished && _frameBursts && !_frameBursts->export_samples())
+        NSLog(@"Could not export the requested presented frame burst");
     auto metrics = _history->metrics(host::take_exit_trace_path(_finished, _presentedTracePath));
     metrics.submitted_frames = _submittedFrames;
     metrics.submitted_original_frames = _submittedOriginalFrames;
