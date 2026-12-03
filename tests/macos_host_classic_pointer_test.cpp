@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "macos_host/session.h"
+#include "macos_host/viewport_geometry.h"
 #include "rts_core/iso.h"
 #include "rts_core/match.h"
 #include "rts_core/snapshot.h"
@@ -72,7 +73,9 @@ public:
         camera_.center_on(start.map.starts[0], start.map);
     }
 
-    PixelPoint point(Cell cell) const { return project_cell(start.map, camera_, cell, 1024, 768); }
+    PixelPoint point(Cell cell, Viewport raster = {1024, 768}) const {
+        return project_cell(start.map, camera_, cell, int(raster.width), int(raster.height));
+    }
 
     bool blue_body_at(Cell cell) const {
         const auto center = point(cell);
@@ -95,7 +98,8 @@ public:
     }
 
     World run(const World& initial, std::string_view name,
-              const std::function<void(Session&)>& gestures, unsigned ticks = 0) {
+              const std::function<void(Session&)>& gestures, unsigned ticks = 0,
+              Viewport raster = {1024, 768}) {
         std::string error;
         if (!save_world(save_, initial, error)) throw std::runtime_error(error);
         const auto before = file_identity(save_);
@@ -109,7 +113,9 @@ public:
         const auto deadline = FrameClock::now() + std::chrono::seconds(8);
         while (FrameClock::now() < deadline && (!delivered || file_identity(save_) == before)) {
             if (auto frame = runtime->advance_frame()) {
-                require(!frame->scene && frame->rgba.size() == 1024 * 768 * 4, "Receive a rendered 2D frame.");
+                require(!frame->scene && frame->viewport == raster &&
+                        frame->rgba.size() == std::size_t(raster.width) * raster.height * 4,
+                        "Receive a rendered 2D frame at the expected raster dimensions.");
                 require(frame->commit.index == delivered &&
                         frame->commit.requires_display_confirmation == (delivered == 0),
                         "The normal session marks only its first completed 2D frame.");
@@ -230,6 +236,20 @@ void check(Replay& replay) {
     });
     require(support.find(collector)->focus == no_entity && support.find(collector)->order == OrderKind::Idle,
             "An unarmed selection cannot issue an attack.");
+    constexpr Viewport old_raster{1024, 768}, resized_raster{1201, 801};
+    auto resized = replay.run(start, "18-live-resize", [&](Session& s) {
+        require(s.fills_window() && s.viewport() == old_raster, "The regular host matches the live window.");
+        pointer(s, Phase::Down, 0, home);
+        s.set_display_metrics(resized_raster.width, resized_raster.height, 2.0);
+        s.pointer_event({Phase::Up, 0, double(home.x), double(home.y), 0, 1, old_raster});
+        const auto goal = replay.point(destination, resized_raster);
+        const auto input = remap_viewport_point({goal.x + 0.5, goal.y + 0.5}, resized_raster, old_raster);
+        s.pointer_event({Phase::Down, 0, input.x, input.y, 0, 1, old_raster});
+        s.pointer_event({Phase::Up, 0, input.x, input.y, 0, 1, old_raster});
+    }, 0, resized_raster);
+    require(resized.side(Side::Blue).selected == std::vector<EntityId>{pioneer} &&
+            resized.find(pioneer)->destination == destination,
+            "A resize during a click retains selection and a queued old-raster click routes to the intended cell.");
 }
 
 } // namespace
@@ -249,7 +269,7 @@ int main(int argc, char** argv) {
         Replay replay(directory);
         check(replay);
         if (argc == 1) fs::remove_all(directory);
-        std::cout << "PASS 18 public 2D pointer checkpoints through actual session events, F9, F5, rendered ticks and loaded world state\n";
+        std::cout << "PASS 19 public 2D pointer checkpoints through actual session events, live resize, F9, F5, rendered ticks and loaded world state\n";
     } catch (const std::exception& error) {
         std::cerr << "classic_pointer_test: " << error.what() << '\n';
         return 1;

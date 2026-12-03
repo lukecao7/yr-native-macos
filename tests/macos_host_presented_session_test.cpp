@@ -371,6 +371,81 @@ void high_dpi_match_geometry() {
             ui.logical({edge.x - 0.5, edge.y}).x < left,
             "physical pointer uses the same sidebar transform and half-open boundary as painting");
 }
+void live_drawable_geometry() {
+    const auto backing = host::backing_rect({0.25, 0.75, 1601.5, 1255.5});
+    require(backing.x == 0 && backing.y == 1 && backing.width == 1602 && backing.height == 1255,
+            "Backing geometry rounds both edges to the physical pixel grid");
+    require(host::live_raster_viewport({2165, 1203}, host::maximum_live_raster) == host::Viewport{2165, 1203},
+            "A live Retina raster keeps odd drawable dimensions exactly");
+    require(host::live_raster_viewport({1600, 1200}, {1920, 1080}) == host::Viewport{1440, 1080},
+            "The explicit raster ceiling keeps the window aspect when scaling down");
+    require(host::live_raster_viewport({800, 600}, {3840, 2160}) == host::Viewport{800, 600},
+            "A larger ceiling prevents oversampling small windows");
+    require(host::live_raster_viewport({400, 300}, host::maximum_live_raster) == host::Viewport{640, 480},
+            "A small drawable scales uniformly to the minimum raster size");
+}
+
+void input_and_equal_area_rasters_follow_resize() {
+    class ResizingSession final : public host::Session {
+    public:
+        host::Viewport viewport() const noexcept override { return viewport_; }
+        bool fills_window() const noexcept override { return true; }
+        host::FrameClock::duration frame_interval() const noexcept override { return 1ms; }
+        void set_display_metrics(std::uint32_t width, std::uint32_t height, double) noexcept override {
+            viewport_ = {width, height};
+        }
+        std::optional<host::Frame> advance_frame() override {
+            return host::Frame{{index_++, 1, false}, pixels_};
+        }
+        void pointer_event(host::PointerEvent event) noexcept override {
+            if (event.input_viewport.width) pointer = event;
+            else unstamped = event;
+        }
+        void scroll_event(host::ScrollEvent event) noexcept override { scroll = event; }
+
+        host::PointerEvent pointer{}, unstamped{};
+        host::ScrollEvent scroll{};
+    private:
+        host::Viewport viewport_{8, 6};
+        std::uint64_t index_ = 0;
+        std::array<std::uint8_t, 8 * 6 * 4> pixels_{};
+    };
+
+    constexpr host::Viewport old{8, 6}, next{12, 4};
+    auto inner = std::make_unique<ResizingSession>();
+    const auto* recorded = inner.get();
+    auto session = host::make_presented_session(std::move(inner));
+    require(session->fills_window(), "The producer exposes the runtime's window-fill preference");
+    session->set_display_metrics(next.width, next.height, 2);
+    session->pointer_event({host::PointerEvent::Phase::Up, 1, -2, 7.5, 128, 2, old});
+    session->pointer_event({host::PointerEvent::Phase::Move, 0, 2, 3});
+    session->scroll_event({4, 3, -1, 2, -3, 4, 512, 2, 4, true, false, old});
+
+    std::array<std::uint8_t, 8 * 6 * 4> target{};
+    require(!session->advance_frame_into(target, old), "An obsolete target starts the producer without a frame");
+    const auto deadline = host::FrameClock::now() + 2s;
+    while (session->next_frame_viewport() != next && host::FrameClock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    require(session->next_frame_viewport() == next, "The resized frame is available for delivery");
+    require(!session->advance_frame_into(target, old) && session->viewport() == old,
+            "Equal byte counts do not let a resized frame use an obsolete target");
+    const auto frame = session->advance_frame_into(target, next);
+    require(frame && frame->commit.index == 0 && frame->viewport == next && frame->rgba.data() == target.data(),
+            "Retrying with the new target shape delivers the original frame");
+    require(recorded->pointer.input_viewport == next && recorded->pointer.x == -3 && recorded->pointer.y == 5 &&
+            recorded->pointer.phase == host::PointerEvent::Phase::Up && recorded->pointer.button == 1 &&
+            recorded->pointer.modifiers == 128 && recorded->pointer.click_count == 2,
+            "Pointer location follows the new raster and preserves drag boundary and click metadata");
+    require(recorded->unstamped.input_viewport == host::Viewport{} &&
+            recorded->unstamped.x == 2 && recorded->unstamped.y == 3,
+            "Viewport-free input retains its source coordinates");
+    require(recorded->scroll.input_viewport == next && recorded->scroll.x == 6 && recorded->scroll.y == 2 &&
+            recorded->scroll.delta_x == -1 && recorded->scroll.scrolling_delta_y == 4 &&
+            recorded->scroll.phase == 2 && recorded->scroll.momentum_phase == 4 && recorded->scroll.precise,
+            "Scroll location follows the new raster and the physical scroll data stays intact");
+}
+
 void dynamic_viewport_resize_tracks_fifo(){
     class ResizingSession final : public host::Session {
     public:
@@ -444,7 +519,7 @@ void diagnostic_failure(){
 }
 }
 int main(){try{
-    high_dpi_match_geometry();
+    high_dpi_match_geometry();live_drawable_geometry();input_and_equal_area_rasters_follow_resize();
     immutable_frames_and_inputs();borrowed_target_frames();producer_error();
     elapsed_time_belongs_to_the_producer();wall_clock_backpressure();empty_wall_clock_session_waits_for_input();
     display_camera_samples_follow_fifo_slots();camera_clock_belongs_to_the_default_presented_session();

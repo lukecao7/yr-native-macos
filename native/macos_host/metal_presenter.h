@@ -35,6 +35,7 @@ struct MetalMetrics {
 @property(nonatomic, readonly) CAMetalLayer* layer;
 @property(nonatomic, readonly) coastal::macos_host::Viewport viewport;
 - (BOOL)resizeViewport:(coastal::macos_host::Viewport)viewport;
+- (void)setDrawableViewport:(coastal::macos_host::Viewport)viewport;
 - (std::span<std::uint8_t>)writablePixels;
 - (BOOL)enableScene:(const std::shared_ptr<const coastal::rts::view3d::TerrainMesh>&)terrain;
 - (coastal::macos_host::FramePresentation)presentFrame:(const coastal::macos_host::Frame&)frame;

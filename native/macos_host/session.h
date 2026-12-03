@@ -51,6 +51,7 @@ struct PointerEvent {
     double y;
     InputModifiers modifiers = 0;
     std::uint32_t click_count = 0;
+    Viewport input_viewport{}; // Raster used by the host to convert this event.
 };
 
 struct ScrollEvent {
@@ -65,6 +66,7 @@ struct ScrollEvent {
     std::uint32_t momentum_phase;
     bool precise;
     bool inverted;
+    Viewport input_viewport{};
 };
 
 struct KeyEvent {
@@ -85,6 +87,7 @@ public:
     virtual Viewport viewport() const noexcept = 0;
     // The dimensions of the next deliverable frame when viewport changes dynamically.
     virtual Viewport next_frame_viewport() const noexcept { return viewport(); }
+    virtual bool fills_window() const noexcept { return false; }
     // Called on the AppKit main thread whenever backing pixel dimensions or scale change.
     virtual void set_display_metrics(std::uint32_t /*backing_width*/, std::uint32_t /*backing_height*/,
                                      double /*backing_scale*/) noexcept {}
@@ -111,6 +114,10 @@ public:
     virtual bool supports_shared_frames() const noexcept { return false; }
     virtual std::optional<Frame> advance_frame_into(std::span<std::uint8_t>) {
         return advance_frame();
+    }
+    // A resizable frame target identifies its shape as well as its byte count.
+    virtual std::optional<Frame> advance_frame_into(std::span<std::uint8_t> target, Viewport) {
+        return advance_frame_into(target);
     }
     // Optional async hint; it never represents a presentation or advances the
     // session. The handler may run on a publisher thread (or immediately when

@@ -17,6 +17,19 @@ struct ViewportPoint {
     double x, y;
 };
 
+inline ViewportPoint remap_viewport_point(ViewportPoint point, Viewport source,
+                                          Viewport target) noexcept {
+    if (!source.width || !source.height || !target.width || !target.height || source == target) return point;
+    return {point.x * target.width / source.width, point.y * target.height / source.height};
+}
+
+inline ViewportRect backing_rect(ViewportRect bounds) noexcept {
+    const double x = std::round(bounds.x);
+    const double y = std::round(bounds.y);
+    return {x, y, std::max(0.0, std::round(bounds.x + bounds.width) - x),
+                  std::max(0.0, std::round(bounds.y + bounds.height) - y)};
+}
+
 struct WindowContentSize {
     double width, height;
 };
@@ -37,6 +50,23 @@ inline constexpr std::uint32_t max_dynamic_viewport_width = 3840;
 inline constexpr std::uint32_t min_dynamic_viewport_height = 480;
 inline constexpr std::uint32_t max_dynamic_viewport_height = 2160;
 inline constexpr std::uint32_t viewport_width_alignment = 16;
+inline constexpr Viewport maximum_live_raster{max_dynamic_viewport_width, max_dynamic_viewport_height};
+
+inline Viewport live_raster_viewport(Viewport backing, Viewport budget) noexcept {
+    if (!backing.width || !backing.height) return {};
+    budget.width = std::clamp(budget.width, min_dynamic_viewport_width, max_dynamic_viewport_width);
+    budget.height = std::clamp(budget.height, min_dynamic_viewport_height, max_dynamic_viewport_height);
+    const double width = backing.width, height = backing.height;
+    const double minimum = std::max(double(min_dynamic_viewport_width) / width,
+                                    double(min_dynamic_viewport_height) / height);
+    const double ceiling = std::min(double(budget.width) / width, double(budget.height) / height);
+    const double maximum = std::min(double(max_dynamic_viewport_width) / width,
+                                    double(max_dynamic_viewport_height) / height);
+    // Keep both axes on one scale where the maximum and minimum extents permit it.
+    const double scale = std::min(maximum, std::max(minimum, std::min(1.0, ceiling)));
+    return {std::clamp(std::uint32_t(std::lround(width * scale)), min_dynamic_viewport_width, max_dynamic_viewport_width),
+            std::clamp(std::uint32_t(std::lround(height * scale)), min_dynamic_viewport_height, max_dynamic_viewport_height)};
+}
 
 inline Viewport align_viewport(std::uint32_t width, std::uint32_t height) noexcept {
     width = std::clamp(width, min_dynamic_viewport_width, max_dynamic_viewport_width);

@@ -153,6 +153,7 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 @interface CoastalFrameView : CoastalInputView
 - (host::Viewport)viewport;
 - (BOOL)resizeViewport:(host::Viewport)viewport;
+- (void)setDrawableViewport:(host::Viewport)viewport;
 - (void)setUseNearestFilter:(BOOL)nearest;
 - (std::optional<host::Frame>)advanceFrame;
 - (void)resetFrameElapsed;
@@ -211,6 +212,13 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     return YES;
 }
 
+- (void)setDrawableViewport:(host::Viewport)viewport {
+    if (!_metal) return;
+    const CGFloat scale = self.window.backingScaleFactor;
+    if (scale > 0 && _metal.layer.contentsScale != scale) _metal.layer.contentsScale = scale;
+    [_metal setDrawableViewport:viewport];
+}
+
 - (void)setUseNearestFilter:(BOOL)nearest {
     _useNearestFilter = nearest;
     if (_metal) {
@@ -240,7 +248,7 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     const auto pixels = [_metal writablePixels];
     if (pixels.empty()) return std::nullopt;
     _session->set_frame_elapsed(_elapsed.sample());
-    return _session->advance_frame_into(pixels);
+    return _session->advance_frame_into(pixels, _viewport);
 }
 
 - (void)resetFrameElapsed {
@@ -250,8 +258,6 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 
 - (host::FramePresentation)presentFrame:(const host::Frame&)frame {
     [self syncFrameCursor];
-    const auto frameViewport = (frame.viewport.width && frame.viewport.height) ? frame.viewport : _viewport;
-    if (frameViewport != _viewport) [self resizeViewport:frameViewport];
     if (_metal) return [_metal presentFrame:frame];
     auto* image = host::create_rgba_frame_image(_viewport, frame, _colorSpace);
     if (!image) return host::FramePresentation::Invalid;
@@ -286,19 +292,23 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 @end
 
 @interface CoastalGameCanvas : NSView
-- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(CoastalFrameView*)surface;
+- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport
+                      surface:(CoastalFrameView*)surface fillsWindow:(BOOL)fillsWindow;
 - (void)setViewport:(host::Viewport)viewport;
 @end
 
 @implementation CoastalGameCanvas {
     host::Viewport _viewport;
     CoastalFrameView* _surface;
+    BOOL _fillsWindow;
 }
 
-- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport surface:(CoastalFrameView*)surface {
+- (instancetype)initWithFrame:(NSRect)rect viewport:(host::Viewport)viewport
+                      surface:(CoastalFrameView*)surface fillsWindow:(BOOL)fillsWindow {
     if ((self = [super initWithFrame:rect])) {
         _viewport = viewport;
         _surface = surface;
+        _fillsWindow = fillsWindow;
         [self addSubview:surface];
     }
     return self;
@@ -325,9 +335,12 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 - (void)layout {
     [super layout];
     const auto real = [self convertRectToBacking:self.bounds];
-    const auto fitted = host::fit_viewport({NSMinX(real), NSMinY(real), NSWidth(real), NSHeight(real)}, _viewport);
-    [_surface setUseNearestFilter:host::is_exact_integer_scale(fitted, _viewport) ? YES : NO];
+    const host::ViewportRect backing{NSMinX(real), NSMinY(real), NSWidth(real), NSHeight(real)};
+    const auto fitted = _fillsWindow ? host::backing_rect(backing) : host::fit_viewport(backing, _viewport);
     _surface.frame = [self convertRectFromBacking:NSMakeRect(fitted.x, fitted.y, fitted.width, fitted.height)];
+    const host::Viewport physical{std::uint32_t(fitted.width), std::uint32_t(fitted.height)};
+    [_surface setDrawableViewport:_fillsWindow ? physical : _viewport];
+    [_surface setUseNearestFilter:host::is_exact_integer_scale(fitted, _viewport)];
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -586,7 +599,8 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _window.title = NSProcessInfo.processInfo.processName;
     NSView* content = _surface;
     if (!stressWindow) {
-        _canvas = [[CoastalGameCanvas alloc] initWithFrame:rect viewport:viewport surface:_surface];
+        _canvas = [[CoastalGameCanvas alloc] initWithFrame:rect viewport:viewport
+                                                surface:_surface fillsWindow:session->fills_window()];
         content = _canvas;
     }
     _window.contentView = content;
@@ -727,19 +741,20 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)publishDisplayMetrics {
-    if (_stressWindow || !_session || !_window) return;
-    NSView* container = _canvas ? static_cast<NSView*>(_canvas) : static_cast<NSView*>(_surface);
-    if (!container) return;
-    const auto backing = [container convertRectToBacking:container.bounds];
-    const auto bw = static_cast<std::uint32_t>(std::max(0.0, std::floor(NSWidth(backing))));
-    const auto bh = static_cast<std::uint32_t>(std::max(0.0, std::floor(NSHeight(backing))));
+    if (!_session || !_window || !_canvas) return;
+    _canvas.needsLayout = YES;
+    [_canvas layoutSubtreeIfNeeded];
+    const auto real = [_canvas convertRectToBacking:_canvas.bounds];
+    const auto backing = host::backing_rect({NSMinX(real), NSMinY(real), NSWidth(real), NSHeight(real)});
+    const auto bw = static_cast<std::uint32_t>(backing.width);
+    const auto bh = static_cast<std::uint32_t>(backing.height);
     const double scale = _window.backingScaleFactor > 0 ? _window.backingScaleFactor : 1.0;
     if (bw > 0 && bh > 0) _session->set_display_metrics(bw, bh, scale);
 }
 
 - (void)syncViewport:(host::Viewport)viewport {
     if (!viewport.width || !viewport.height || viewport == [_surface viewport]) return;
-    if (![_surface resizeViewport:viewport]) return;
+    if (![_surface resizeViewport:viewport]) throw std::runtime_error("Could not resize the session frame.");
     [_canvas setViewport:viewport];
     [_canvas layoutSubtreeIfNeeded];
     if (_window.isKeyWindow) [_window makeFirstResponder:_surface];
@@ -898,7 +913,10 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
                         if (frame && _usesReadyNotifications) _displayState->waiting_for_frame.store(false,std::memory_order_release);
                         return frame;
                     },
-                    [self](const host::Frame& frame) { return [_surface presentFrame:frame]; });
+                    [self](const host::Frame& frame) {
+                        [self syncViewport:frame.viewport];
+                        return [_surface presentFrame:frame];
+                    });
             };
             const auto result = outputHostTime ? _loop->display_tick(outputHostTime, step) : _loop->tick(step);
             if (_stopped) return;
@@ -1057,7 +1075,7 @@ int main(int argc, char** argv) {
             if (!options) return startup_error(error);
             if (options->help) {
                 std::cout << "Usage: CoastalMacHost [--data-dir DIRECTORY] [--skirmish-map FILE.map] [--strict-audit] [--threads=1|4|8] [--stress [--cycle-views]] [--adaptive-ai]\n"
-                             "Display: --fullscreen or --windowed, optionally --window-size WIDTHxHEIGHT (points), --viewport WIDTHxHEIGHT (pixels).\n"
+                             "Display: --fullscreen or --windowed, optionally --window-size WIDTHxHEIGHT (points), --viewport WIDTHxHEIGHT (live raster ceiling in pixels).\n"
                              "Input: --mouse-mode modern|classic.\n";
 #ifdef COASTAL_FIXTURE_REPLAY
                 std::cout << "Windowless fixture replay: --script-file FILE|- --script-output NEW_DIRECTORY "
