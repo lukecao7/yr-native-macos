@@ -56,7 +56,7 @@ $(mac_host_obj)/initial_window_test: tests/macos_host_initial_window_test.cpp $(
 $(mac_host_obj)/audio_queue_size_test: tests/macos_host_audio_queue_size_test.cpp $(mac_host_dir)/audio_queue_size.h | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) $(filter %.cpp,$^) -o $@
 
-$(mac_host_obj)/display_clock_test: tests/macos_host_display_clock_test.cpp $(mac_host_dir)/display_clock.h | $(mac_host_obj)
+$(mac_host_obj)/display_clock_test: tests/macos_host_display_clock_test.cpp $(mac_host_dir)/display_clock.h $(mac_host_dir)/fixed_presentation_clock.h | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) $< -o $@
 
 $(mac_host_obj)/presented_trace_test: tests/macos_host_presented_trace_test.mm $(mac_host_obj)/presented_trace.o $(mac_host_headers) | $(mac_host_obj)
