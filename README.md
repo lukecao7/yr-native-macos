@@ -48,6 +48,13 @@ make
 
 在 Mac 上运行 `make macos-host-test` 可构建本机签名的宿主，检查启动参数、目录设置、只读 MIX 档案、帧调度、像素呈现及输入回放。目录测试使用自制资料和独立偏好验证首次选择、错误重选和无参数重启。宿主支持 `--data-dir`、`--skirmish-map` 和 `--strict-audit`。省略 `--data-dir` 时，宿主优先打开上次成功载入的资料目录。首次启动或资料读入失败时，可以在系统选择器中选目录，游戏读入成功后保存选择，取消则退出。显式参数只对当次运行生效。当前宿主的通用运行时读取下文的自制规则和地图。
 
+要将窗口的 Metal 呈现间隔与同一块屏幕的刷新周期比较，可以独立采样 CoreVideo 显示时钟。下列命令默认测主屏。窗口在其他屏幕时，将宿主日志中 `MAC_HOST_SCHEDULER` 的十进制 `displayId` 传给采样程序。输出中的 `actualPeriodNs` 是当次测得的周期，`modeHz` 是系统报告的显示模式频率。固定刷新屏可以用 `1e9 / actualPeriodNs` 估算满刷帧率，可变刷新屏的结果只代表本次采样时段。
+
+```sh
+xcrun clang -Wno-deprecated-declarations tests/macos_host_display_period.c -framework CoreGraphics -framework CoreVideo -o /tmp/yr-display-period
+/tmp/yr-display-period
+```
+
 检查一次操作实际显示了哪些 2D 帧时，在启动前把 `COASTAL_FRAME_BURST_DIR` 设为当前用户专用空目录的绝对路径，预先创建权限为 `0600`、长度为 16 字节的 `burst-gate.bin`，初始内容全为零。测试程序用本机字节序的两个 64 位无符号整数写入采样起止时刻，采用 `mach_absolute_time()` 的时钟单位，先写结束再写开始。宿主退出后，可从新建的 `presented-frames/native-bursts.jsonl` 查到每帧的提交序号、Metal 实际显示时刻和像素偏移。`native-bursts.rgba` 按表中偏移保存分别收到显示回调的 RGBA8 源帧。每条提交的 `callbackReceived` 表明导出前是否收到回调。显示时刻为零或回调尚未返回时，相应条目的像素字节数为零。采样内存上限为 896 MiB，表头的 `missedSamples` 记录超过上限等原因导致的漏采数。每次运行使用新目录。
 
 以下命令用自制档案启动测试窗口。左键拖动绘制选框，Shift、Ctrl、Cmd 会改变边框颜色。右键清除选框并移动色块，空格切换色块颜色，滚轮平移，Ctrl 加滚轮缩放，指针靠近窗口边缘时平移。按 Cmd+Q 退出。
