@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -81,11 +82,13 @@ struct FrameBuffer {
     id<MTLBuffer> pixels = nil;
     id<MTLTexture> texture = nil;
     id<MTLCommandBuffer> submission = nil;
+    std::shared_ptr<const std::uint8_t> capture_source;
+    std::shared_ptr<host::PresentedFrameBursts::Sample> readback;
     bool uses_texture_upload = false;
 };
 
 bool allocate_frame_pixels(id<MTLDevice> device, MTLTextureDescriptor* desc,
-                           NSUInteger row_bytes, FrameBuffer& frame) {
+                           NSUInteger row_bytes, bool capture, FrameBuffer& frame) {
     const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:source_format];
     if (!alignment || desc.height > device.maxBufferLength / row_bytes) return false;
     frame.pixels = [device newBufferWithLength:row_bytes * desc.height options:MTLResourceStorageModeShared];
@@ -97,7 +100,17 @@ bool allocate_frame_pixels(id<MTLDevice> device, MTLTextureDescriptor* desc,
     } else {
         frame.texture = [frame.pixels newTextureWithDescriptor:desc offset:0 bytesPerRow:row_bytes];
     }
-    return frame.texture != nil;
+    if (!frame.texture) return false;
+    if (capture) {
+        // Resizing replaces the slots. A queued copy retains its old Metal buffer.
+        try {
+            frame.capture_source = {static_cast<const std::uint8_t*>(frame.pixels.contents),
+                                    [pixels = frame.pixels](const std::uint8_t*) { (void)pixels; }};
+        } catch (const std::bad_alloc&) {
+            // A capture without a source owner counts as missed.
+        }
+    }
+    return true;
 }
 
 bool retire_submissions(std::array<FrameBuffer, buffer_count>& buffers) {
@@ -296,8 +309,9 @@ private:
                                                            mipmapped:NO];
         texture_desc.storageMode = MTLStorageModeShared;
         texture_desc.usage = MTLTextureUsageShaderRead;
+        const auto* capture_directory = host::FrameBurstGate::output_directory();
         for (auto& buffer : _buffers) {
-            if (!allocate_frame_pixels(device, texture_desc, row_bytes, buffer)) {
+            if (!allocate_frame_pixels(device, texture_desc, row_bytes, capture_directory != nullptr, buffer)) {
                 NSLog(@"Coastal Mac Host: Metal shared frame allocation failed.");
                 return nil;
             }
@@ -316,8 +330,8 @@ private:
         _layer.colorspace = space;
         CGColorSpaceRelease(space);
         _history = std::make_shared<PresentationHistory>();
-        if (const auto* directory = host::FrameBurstGate::output_directory())
-            _frameBursts = std::make_unique<host::PresentedFrameBursts>(directory);
+        if (capture_directory)
+            _frameBursts = std::make_unique<host::PresentedFrameBursts>(capture_directory);
         if (const char* path = std::getenv("COASTAL_PRESENTED_TRACE"); path && path[0] == '/') {
             _presentedTracePath = path;
             _history->enable_drawable_trace();
@@ -358,7 +372,7 @@ private:
     texture_desc.usage = MTLTextureUsageShaderRead;
     std::array<FrameBuffer, buffer_count> replacement{};
     for (auto& buffer : replacement) {
-        if (!allocate_frame_pixels(device, texture_desc, row_bytes, buffer)) return NO;
+        if (!allocate_frame_pixels(device, texture_desc, row_bytes, _frameBursts != nullptr, buffer)) return NO;
     }
     _buffers = std::move(replacement);
     _viewport = viewport;
@@ -382,7 +396,8 @@ private:
     for (std::size_t offset = 0; offset < buffer_count; ++offset) {
         const auto index = (_nextBuffer + offset) % buffer_count;
         auto& buffer = _buffers[index];
-        if (buffer.submission) continue;
+        if (buffer.submission || (buffer.readback && buffer.readback->copying())) continue;
+        buffer.readback.reset();
         _writingBuffer = index;
         return {static_cast<std::uint8_t*>(buffer.pixels.contents), _byteCount};
     }
@@ -481,7 +496,10 @@ private:
         if (!scene && commit.requires_display_confirmation)
             _pendingDisplay = std::make_shared<host::DisplayConfirmation>(commit.index);
         const auto confirmation = _pendingDisplay;
-        const auto sampled = _frameBursts ? _frameBursts->sample(frame) : nullptr;
+        const auto sampled = _frameBursts ? _frameBursts->sample(frame, buffer.capture_source) : nullptr;
+        // Retries use the same immutable bytes. A later copy finishes after
+        // earlier ones. Keep the last copy when a retry is outside the gate.
+        if (sampled) buffer.readback = sampled;
         [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
             const auto callback_time = observation ? CACurrentMediaTime() : 0.;
             const auto presented_time = shown.presentedTime;
