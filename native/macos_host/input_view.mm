@@ -329,15 +329,17 @@ NSPoint quartz_point(NSPoint point) noexcept {
     [self addTrackingArea:_pointerTracking];
 }
 
-- (BOOL)viewportPointForLocation:(NSPoint)location point:(NSPoint*)position {
+- (BOOL)viewportPointForLocation:(NSPoint)location point:(NSPoint*)position viewport:(host::Viewport*)source {
     const NSRect bounds = self.bounds;
     if (NSIsEmptyRect(bounds)) return NO;
 
     const NSPoint point = [self convertPoint:location fromView:nil];
     const auto viewport = [self inputViewport];
+    if (!viewport.width || !viewport.height) return NO;
     const CGFloat y = self.isFlipped ? point.y - NSMinY(bounds) : NSMaxY(bounds) - point.y;
     *position = NSMakePoint((point.x - NSMinX(bounds)) * viewport.width / NSWidth(bounds),
                             y * viewport.height / NSHeight(bounds));
+    *source = viewport;
     return YES;
 }
 
@@ -348,7 +350,7 @@ NSPoint quartz_point(NSPoint point) noexcept {
     return [self.window convertPointFromScreen:screen];
 }
 
-- (BOOL)viewportPointForEvent:(NSEvent*)event point:(NSPoint*)position {
+- (BOOL)viewportPointForEvent:(NSEvent*)event point:(NSPoint*)position viewport:(host::Viewport*)source {
     auto location = [self eventLocationInWindow:event];
     if (_confinementActive) {
         const auto bounds = [self pointerBoundsOnScreen];
@@ -357,16 +359,16 @@ NSPoint quartz_point(NSPoint point) noexcept {
         if (!NSPointInRect(screen, bounds))
             location = [self.window convertPointFromScreen:clamp_inside(screen, bounds)];
     }
-    return [self viewportPointForLocation:location point:position];
+    return [self viewportPointForLocation:location point:position viewport:source];
 }
 
 - (void)sendPointerAtScreenPosition:(NSPoint)screen phase:(host::PointerEvent::Phase)phase
                          modifiers:(NSEventModifierFlags)modifiers {
     NSPoint point;
-    if (![self viewportPointForLocation:[self.window convertPointFromScreen:screen] point:&point]) return;
-    const auto viewport = [self inputViewport];
+    host::Viewport viewport;
+    if (![self viewportPointForLocation:[self.window convertPointFromScreen:screen] point:&point viewport:&viewport]) return;
     if (point.x >= 0 && point.x < viewport.width && point.y >= 0 && point.y < viewport.height)
-        _session->pointer_event({phase, 0, point.x, point.y, modifiers});
+        _session->pointer_event({phase, 0, point.x, point.y, modifiers, 0, viewport});
 }
 
 - (void)refreshPointerPosition {
@@ -411,7 +413,8 @@ NSPoint quartz_point(NSPoint point) noexcept {
     if ((phase == Phase::Move || phase == Phase::Enter) &&
         ![self acceptHoverEventDuringEdgeWarp:event phase:phase]) return;
     NSPoint point;
-    if (![self viewportPointForEvent:event point:&point]) return;
+    host::Viewport viewport;
+    if (![self viewportPointForEvent:event point:&point viewport:&viewport]) return;
 
     auto modifiers = static_cast<host::InputModifiers>(event.modifierFlags);
     std::uint32_t number = mouseButton ? button_number(event) : 0;
@@ -431,7 +434,7 @@ NSPoint quartz_point(NSPoint point) noexcept {
         }
     }
 
-    host::PointerEvent input{phase, 0, point.x, point.y, modifiers};
+    host::PointerEvent input{phase, 0, point.x, point.y, modifiers, 0, viewport};
     if (mouseButton) {
         input.button = number;
         if (input.button >= 64) return;
@@ -495,13 +498,15 @@ NSPoint quartz_point(NSPoint point) noexcept {
     _edgeWarp.reset();
     _scrollGestureActive = ((event.phase | event.momentumPhase) & active) != 0;
     NSPoint point;
-    if (![self viewportPointForEvent:event point:&point]) return;
+    host::Viewport viewport;
+    if (![self viewportPointForEvent:event point:&point viewport:&viewport]) return;
 
     _session->scroll_event({
         point.x, point.y, event.deltaX, event.deltaY,
         event.scrollingDeltaX, event.scrollingDeltaY, event.modifierFlags,
         static_cast<std::uint32_t>(event.phase), static_cast<std::uint32_t>(event.momentumPhase),
         event.hasPreciseScrollingDeltas != NO, event.isDirectionInvertedFromDevice != NO,
+        viewport,
     });
 }
 

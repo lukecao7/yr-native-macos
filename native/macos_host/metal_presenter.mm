@@ -3,6 +3,7 @@
 #import "metal_scene.h"
 #include "display_confirmation.h"
 #include "presented_trace.h"
+#include "viewport_geometry.h"
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Metal/Metal.h>
@@ -42,8 +43,8 @@ vertex Vertex coastal_frame_vertex(uint index [[vertex_id]]) {
 }
 
 fragment half4 coastal_frame_fragment(Vertex input [[stage_in]],
-                                      texture2d<half> frame [[texture(0)]]) {
-    constexpr sampler lookup(coord::normalized, address::clamp_to_edge, filter::nearest);
+                                      texture2d<half> frame [[texture(0)]],
+                                      sampler lookup [[sampler(0)]]) {
     return half4(frame.sample(lookup, input.uv).rgb, half(1));
 }
 )metal";
@@ -66,11 +67,37 @@ id<MTLRenderPipelineState> make_pipeline(id<MTLDevice> device) {
     return pipeline;
 }
 
+id<MTLSamplerState> make_frame_sampler(id<MTLDevice> device, MTLSamplerMinMagFilter filter) {
+    MTLSamplerDescriptor* desc = [[MTLSamplerDescriptor alloc] init];
+    desc.minFilter = filter;
+    desc.magFilter = filter;
+    desc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+    desc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    return [device newSamplerStateWithDescriptor:desc];
+}
+
 struct FrameBuffer {
     id<MTLBuffer> pixels = nil;
     id<MTLTexture> texture = nil;
     id<MTLCommandBuffer> submission = nil;
+    bool uses_texture_upload = false;
 };
+
+bool allocate_frame_pixels(id<MTLDevice> device, MTLTextureDescriptor* desc,
+                           NSUInteger row_bytes, FrameBuffer& frame) {
+    const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:source_format];
+    if (!alignment || desc.height > device.maxBufferLength / row_bytes) return false;
+    frame.pixels = [device newBufferWithLength:row_bytes * desc.height options:MTLResourceStorageModeShared];
+    if (!frame.pixels) return false;
+    frame.uses_texture_upload = row_bytes % alignment != 0;
+    if (frame.uses_texture_upload) {
+        // Keep the CPU raster tightly packed even when Metal requires wider linear rows.
+        frame.texture = [device newTextureWithDescriptor:desc];
+    } else {
+        frame.texture = [frame.pixels newTextureWithDescriptor:desc offset:0 bytesPerRow:row_bytes];
+    }
+    return frame.texture != nil;
+}
 
 bool retire_submissions(std::array<FrameBuffer, buffer_count>& buffers) {
     for (auto& buffer : buffers) {
@@ -227,6 +254,7 @@ private:
     CAMetalLayer* _layer;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _pipeline;
+    id<MTLSamplerState> _nearestSampler, _linearSampler;
     CoastalMetalScene* _scene;
     std::array<FrameBuffer, buffer_count> _buffers;
     std::shared_ptr<PresentationHistory> _history;
@@ -251,16 +279,13 @@ private:
         }
 
         const NSUInteger row_bytes = NSUInteger(viewport.width) * 4;
-        const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:source_format];
-        if (alignment == 0 || row_bytes % alignment != 0 ||
-            viewport.height > device.maxBufferLength / row_bytes) {
-            return nil;
-        }
         _viewport = viewport;
         _byteCount = row_bytes * viewport.height;
         _queue = [device newCommandQueueWithMaxCommandBufferCount:buffer_count];
         _pipeline = make_pipeline(device);
-        if (!_queue || !_pipeline) return nil;
+        _nearestSampler = make_frame_sampler(device, MTLSamplerMinMagFilterNearest);
+        _linearSampler = make_frame_sampler(device, MTLSamplerMinMagFilterLinear);
+        if (!_queue || !_pipeline || !_nearestSampler || !_linearSampler) return nil;
 
         MTLTextureDescriptor* texture_desc =
             [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source_format
@@ -270,11 +295,7 @@ private:
         texture_desc.storageMode = MTLStorageModeShared;
         texture_desc.usage = MTLTextureUsageShaderRead;
         for (auto& buffer : _buffers) {
-            buffer.pixels = [device newBufferWithLength:_byteCount options:MTLResourceStorageModeShared];
-            buffer.texture = [buffer.pixels newTextureWithDescriptor:texture_desc
-                                                              offset:0
-                                                         bytesPerRow:row_bytes];
-            if (!buffer.texture) {
+            if (!allocate_frame_pixels(device, texture_desc, row_bytes, buffer)) {
                 NSLog(@"Coastal Mac Host: Metal shared frame allocation failed.");
                 return nil;
             }
@@ -314,11 +335,6 @@ private:
     }
     id<MTLDevice> device = _layer.device;
     const NSUInteger row_bytes = NSUInteger(viewport.width) * 4;
-    const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:source_format];
-    if (alignment == 0 || row_bytes % alignment != 0 ||
-        viewport.height > device.maxBufferLength / row_bytes) {
-        return NO;
-    }
     for (auto& buffer : _buffers) {
         if (buffer.submission) {
             [buffer.submission waitUntilCompleted];
@@ -338,19 +354,20 @@ private:
     texture_desc.usage = MTLTextureUsageShaderRead;
     std::array<FrameBuffer, buffer_count> replacement{};
     for (auto& buffer : replacement) {
-        buffer.pixels = [device newBufferWithLength:new_bytes options:MTLResourceStorageModeShared];
-        buffer.texture = [buffer.pixels newTextureWithDescriptor:texture_desc
-                                                          offset:0
-                                                     bytesPerRow:row_bytes];
-        if (!buffer.texture) return NO;
+        if (!allocate_frame_pixels(device, texture_desc, row_bytes, buffer)) return NO;
     }
     _buffers = std::move(replacement);
     _viewport = viewport;
     _byteCount = new_bytes;
     _nextBuffer = 0;
     _writingBuffer = 0;
-    _layer.drawableSize = CGSizeMake(viewport.width, viewport.height);
     return YES;
+}
+
+- (void)setDrawableViewport:(host::Viewport)viewport {
+    if (_finished || !_layer || !viewport.width || !viewport.height) return;
+    const auto size = CGSizeMake(viewport.width, viewport.height);
+    if (!CGSizeEqualToSize(_layer.drawableSize, size)) _layer.drawableSize = size;
 }
 
 - (std::span<std::uint8_t>)writablePixels {
@@ -401,7 +418,9 @@ private:
     const auto acquire_started=host::FrameClock::now();
     id<CAMetalDrawable> drawable = [_layer nextDrawable];
     _history->record_work(0,acquire_started);
-    if (!drawable) return host::FramePresentation::Unavailable;
+    const auto size = _layer.drawableSize;
+    if (!drawable || drawable.texture.width != size.width || drawable.texture.height != size.height)
+        return host::FramePresentation::Unavailable;
     const auto started=host::FrameClock::now();
 
     id<MTLCommandBuffer> command = [_queue commandBuffer];
@@ -411,6 +430,10 @@ private:
             return host::FramePresentation::Invalid;
         }
     } else {
+        if (buffer.uses_texture_upload) {
+            [buffer.texture replaceRegion:MTLRegionMake2D(0, 0, _viewport.width, _viewport.height)
+                              mipmapLevel:0 withBytes:frame.rgba.data() bytesPerRow:NSUInteger(_viewport.width) * 4];
+        }
         MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
         auto* color = pass.colorAttachments[0];
         color.texture = drawable.texture;
@@ -420,6 +443,8 @@ private:
         if (!encoder) return host::FramePresentation::Invalid;
         [encoder setRenderPipelineState:_pipeline];
         [encoder setFragmentTexture:buffer.texture atIndex:0];
+        const bool nearest = host::is_exact_integer_scale({0, 0, size.width, size.height}, _viewport);
+        [encoder setFragmentSamplerState:nearest ? _nearestSampler : _linearSampler atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encoder endEncoding];
     }

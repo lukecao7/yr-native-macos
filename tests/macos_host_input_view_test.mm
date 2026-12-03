@@ -126,6 +126,8 @@ void replay_pointer(CoastalInputView* view, RecordingSession& session) {
     expect_pointer(session.pointers[6], Phase::Enter, 0, 1024, 708, 0, 0);
     expect_pointer(session.pointers[7], Phase::Move, 0, 1022, 708, shift, 0);
     expect_pointer(session.pointers[8], Phase::Leave, 0, 1028, 710, 0, 0);
+    for (const auto& event : session.pointers)
+        expect(event.input_viewport == Viewport{1024, 768}, "Each pointer event tags the raster it was converted into");
 }
 
 void verify_initial_window_sizes() {
@@ -243,6 +245,7 @@ void replay_scroll(CoastalInputView* view, RecordingSession& session) {
         const auto& input = session.scrolls[index];
         const auto position = [view convertPoint:event.locationInWindow fromView:nil];
         expect(input.x == position.x * 2 && input.y == (384 - position.y) * 2 &&
+                   input.input_viewport == Viewport{1024, 768} &&
                    input.delta_x == event.deltaX && input.delta_y == event.deltaY &&
                    input.scrolling_delta_x == event.scrollingDeltaX &&
                    input.scrolling_delta_y == event.scrollingDeltaY &&
@@ -588,6 +591,9 @@ void verify_trackpad_secondary_and_viewport_sync() {
     expect(session.pointers.size() == beforeOrphan + 2, "Fresh right-click after 4K viewport switch arrives");
     expect_pointer(session.pointers[beforeOrphan], Phase::Down, 1, 960, 540, 0, 1);
     expect_pointer(session.pointers[beforeOrphan + 1], Phase::Up, 1, 960, 540, 0, 1);
+    expect(session.pointers[beforeOrphan].input_viewport == Viewport{1920, 1080} &&
+           session.pointers[beforeOrphan + 1].input_viewport == Viewport{1920, 1080},
+           "Fresh pointer events carry the resized raster used for hit testing");
 }
 
 }  // namespace

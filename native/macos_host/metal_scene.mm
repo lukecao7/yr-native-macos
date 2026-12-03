@@ -334,9 +334,10 @@ std::array<view::Vec4, 24> outline_vertices(const coastal::rts::SelectionBox& bo
             target:(id<MTLTexture>)color
            command:(id<MTLCommandBuffer>)command
               slot:(NSUInteger)slotIndex {
+    // The camera and selection outline work in the scene raster. Metal maps
+    // their clip-space coordinates to the live drawable during a resize.
     if (!color || !command || color.pixelFormat != _colorFormat || slotIndex >= _slots.size() ||
-        scene.camera.width <= 0 || scene.camera.height <= 0 ||
-        NSUInteger(scene.camera.width) != color.width || NSUInteger(scene.camera.height) != color.height) {
+        scene.camera.width <= 0 || scene.camera.height <= 0) {
         return fail(@"Invalid scene render target.");
     }
     if (![self prepareTerrain:scene.terrain]) return NO;

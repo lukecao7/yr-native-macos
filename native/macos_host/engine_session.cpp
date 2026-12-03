@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "session.h"
 #include "presented_session.h"
+#include "viewport_geometry.h"
 
 #include "rts_ai/strategy.h"
 #include "rts_3d/scene.h"
@@ -28,9 +29,7 @@ namespace {
 
 using namespace coastal::rts;
 
-constexpr int width = 1024;
-constexpr int height = 768;
-constexpr auto frame_size = std::size_t(width) * height * 4;
+constexpr Viewport initial_raster{1024, 768};
 constexpr Side player = Side::Blue;
 constexpr Side rival = Side::Copper;
 
@@ -45,10 +44,10 @@ bool has_modifier(InputModifiers value, Modifier flag) {
     return (value & static_cast<InputModifiers>(flag)) != 0;
 }
 
-std::optional<PixelPoint> pixel(double x, double y) {
+std::optional<PixelPoint> pixel(double x, double y, Viewport raster) {
     if (!std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
-    return PixelPoint{int(std::clamp(x, -double(width), 2.0 * width)),
-                      int(std::clamp(y, -double(height), 2.0 * height))};
+    return PixelPoint{int(std::clamp(x, -double(raster.width), 2.0 * raster.width)),
+                      int(std::clamp(y, -double(raster.height), 2.0 * raster.height))};
 }
 
 bool is_drag(const SelectionBox& box) noexcept {
@@ -59,6 +58,8 @@ class EngineSession final : public Session {
 public:
     EngineSession(World world, const LaunchOptions& options)
         : world_(std::move(world)), navigator_(options.threads, options.strict_audit),
+          raster_budget_(options.viewport ? Viewport{options.viewport->width, options.viewport->height}
+                                          : maximum_live_raster),
           save_path_(options.data_directory / "CoastalHost.snapshot"),
           threads_(options.threads), audit_(options.strict_audit), stress_(options.stress),
           adaptive_(options.adaptive_ai), cycle_views_(options.cycle_views) {
@@ -91,7 +92,30 @@ public:
         }
     }
 
-    Viewport viewport() const noexcept override { return {width, height}; }
+    Viewport viewport() const noexcept override { return {std::uint32_t(width_), std::uint32_t(height_)}; }
+    bool fills_window() const noexcept override { return !stress_; }
+    void set_display_metrics(std::uint32_t width, std::uint32_t height, double) noexcept override {
+        if (!fills_window() || !width || !height) return;
+        const auto previous = viewport();
+        const auto next = live_raster_viewport({width, height}, raster_budget_);
+        if (next == previous) return;
+        const auto remap = [&](PixelPoint& point) {
+            const auto scaled = remap_viewport_point({double(point.x), double(point.y)}, previous, next);
+            point = {int(std::lround(scaled.x)), int(std::lround(scaled.y))};
+        };
+        if (hover_) remap(*hover_);
+        if (orbit_drag_) remap(*orbit_drag_);
+        if (drag_) {
+            remap(drag_->start);
+            remap(drag_->end);
+        }
+        if (right_drag_) {
+            remap(right_drag_->start);
+            remap(right_drag_->end);
+        }
+        width_ = int(next.width);
+        height_ = int(next.height);
+    }
     FrameClock::duration frame_interval() const noexcept override { return std::chrono::nanoseconds(16'666'667); }
     bool supports_shared_frames() const noexcept override { return true; }
     void set_camera_sample_time(FrameClock::time_point sample) noexcept override { camera_sample_ = sample; }
@@ -109,8 +133,9 @@ public:
 
 
     std::optional<Frame> advance_frame() override {
-        if (!software_pixels_ || !software_pixels_.unique()) {
-            software_pixels_ = std::make_shared<std::vector<std::uint8_t>>(frame_size);
+        const auto bytes = frame_size();
+        if (!software_pixels_ || !software_pixels_.unique() || software_pixels_->size() != bytes) {
+            software_pixels_ = std::make_shared<std::vector<std::uint8_t>>(bytes);
         }
         auto frame = advance_frame_into(*software_pixels_);
         if (frame) frame->rgba_owner = software_pixels_;
@@ -118,7 +143,7 @@ public:
     }
 
     std::optional<Frame> advance_frame_into(std::span<std::uint8_t> rgba) override {
-        if (rgba.size() != frame_size) return std::nullopt;
+        if (rgba.size() != frame_size()) return std::nullopt;
         if (cycle_views_ && metal_scene_ready_) view_3d_ = world_.step >= 150 && world_.step < 930;
         if (stress_) {
             drive_stress(world_);
@@ -133,20 +158,20 @@ public:
         ViewOverlay overlay;
         overlay.drag = drag_ && is_drag(*drag_) ? drag_ : std::nullopt;
         if (view_3d_) {
-            view3d::update_scene(scene_, world_, orbit_.pose(width, height), overlay.drag);
+            view3d::update_scene(scene_, world_, orbit_.pose(width_, height_), overlay.drag);
             ++view_frames_;
             minimum_visible_ = std::min(minimum_visible_, scene_.visible_units);
-            return Frame{{frame_++, world_.entities.size(), false}, {}, {}, &scene_};
+            return Frame{{frame_++, world_.entities.size(), false}, {}, {}, &scene_, viewport()};
         }
         if (build_kind_ && hover_) {
-            overlay.build_cell = pick_cell(world_.map, camera_, *hover_, width, height);
+            overlay.build_cell = pick_cell(world_.map, camera_, *hover_, width_, height_);
             if (overlay.build_cell) overlay.can_build = can_build(world_, player, *build_kind_, *overlay.build_cell);
         }
-        if (!render_isometric(world_, camera_, overlay, rgba, width, height, &navigator_.workers())) {
+        if (!render_isometric(world_, camera_, overlay, rgba, width_, height_, &navigator_.workers())) {
             throw std::runtime_error("Could not render the isometric world.");
         }
         const bool confirm_display = frame_ == 0 && !stress_;
-        return Frame{{frame_++, world_.entities.size(), false, confirm_display}, rgba};
+        return Frame{{frame_++, world_.entities.size(), false, confirm_display}, rgba, {}, nullptr, viewport()};
     }
 
     void pointer_event(PointerEvent event) noexcept override {
@@ -200,6 +225,8 @@ public:
     }
 
 private:
+    std::size_t frame_size() const noexcept { return std::size_t(width_) * height_ * 4; }
+
     void write_view_metrics() const {
         std::uint64_t hash = 14695981039346656037ULL;
         for (const auto byte : encode_snapshot(world_)) {
@@ -215,8 +242,8 @@ private:
     }
 
     std::optional<Cell> pick(PixelPoint point) const noexcept {
-        if (view_3d_) return view3d::pick_terrain(world_.map, orbit_.pose(width, height), point);
-        return pick_cell(world_.map, camera_, point, width, height);
+        if (view_3d_) return view3d::pick_terrain(world_.map, orbit_.pose(width_, height_), point);
+        return pick_cell(world_.map, camera_, point, width_, height_);
     }
 
     void sample_workload(FrameClock::time_point started) {
@@ -282,9 +309,9 @@ private:
 
     void classic_click(PixelPoint point, InputModifiers modifiers) {
         const auto& selected = world_.side(player).selected;
-        const auto cell = pick_cell(world_.map, camera_, point, width, height);
+        const auto cell = pick_cell(world_.map, camera_, point, width_, height_);
         const bool force_move = has_modifier(modifiers, Modifier::Option);
-        const auto* hit = force_move ? nullptr : world_.find(pick_entity(world_, camera_, point, width, height));
+        const auto* hit = force_move ? nullptr : world_.find(pick_entity(world_, camera_, point, width_, height_));
         if (hit && hit->side == player) {
             const auto member = std::lower_bound(selected.begin(), selected.end(), hit->id);
             const bool already_selected = member != selected.end() && *member == hit->id;
@@ -334,9 +361,9 @@ private:
             hover_.reset();
             return;
         }
-        const auto point = pixel(event.x, event.y);
+        const auto point = pixel(event.x, event.y, viewport());
         if (!point) return;
-        if (point->x >= 0 && point->x < width && point->y >= 0 && point->y < height) hover_ = point;
+        if (point->x >= 0 && point->x < width_ && point->y >= 0 && point->y < height_) hover_ = point;
         else hover_.reset();
         if (view_3d_ && event.button == 2) {
             if (event.phase == Phase::Down) orbit_drag_ = point;
@@ -400,7 +427,7 @@ private:
         const auto clicked_cell = dragged ? std::nullopt : pick(box.end);
         EntityId nearest = no_entity;
         int best = 19 * 19;
-        const auto orbit_pose = view_3d_ ? orbit_.pose(width, height) : view3d::CameraPose{};
+        const auto orbit_pose = view_3d_ ? orbit_.pose(width_, height_) : view3d::CameraPose{};
         for (const auto& entity : world_.entities) {
             if (entity.side != player) continue;
             if (clicked_cell && entity.position == *clicked_cell) {
@@ -409,7 +436,7 @@ private:
             }
             const auto foot = view_3d_
                 ? view3d::project_point(orbit_pose, view3d::tile_anchor(world_.map, entity.position))
-                : std::optional<PixelPoint>(project_cell(world_.map, camera_, entity.position, width, height));
+                : std::optional<PixelPoint>(project_cell(world_.map, camera_, entity.position, width_, height_));
             if (!foot) continue;
             if (dragged) {
                 if (foot->x >= left && foot->x <= right && foot->y >= top && foot->y <= bottom) {
@@ -447,7 +474,7 @@ private:
             const auto scroll = [](int pixel, int extent) {
                 return pixel < border ? 8 : pixel >= extent - border ? -8 : 0;
             };
-            camera_.pan(scroll(hover_->x, width) * elapsed_frames, scroll(hover_->y, height) * elapsed_frames);
+            camera_.pan(scroll(hover_->x, width_) * elapsed_frames, scroll(hover_->y, height_) * elapsed_frames);
         }
         camera_.advance();
     }
@@ -554,6 +581,9 @@ private:
     std::optional<FrameClock::time_point> camera_sample_, previous_camera_sample_;
     view3d::OrbitCamera orbit_;
     view3d::SceneFrame scene_;
+    int width_ = initial_raster.width;
+    int height_ = initial_raster.height;
+    const Viewport raster_budget_;
     std::filesystem::path save_path_;
     unsigned threads_;
     bool audit_;

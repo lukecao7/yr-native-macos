@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "presented_session.h"
+#include "viewport_geometry.h"
 #include "display_camera_clock.h"
 #include "rts_3d/scene.h"
 #include <algorithm>
@@ -64,6 +65,7 @@ public:
     PresentedSession(std::unique_ptr<host::Session> session, ProducerPacing pacing):session_(std::move(session)), pacing_(pacing),
         viewport_(packed_viewport(session_->viewport())),
         interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
+        fills_window_(session_->fills_window()),
         software_cursor_(session_->has_software_cursor()),
         control_secondary_click_(session_->maps_control_left_to_secondary_click()){}
     ~PresentedSession()override{
@@ -90,6 +92,7 @@ public:
             return ready_.front()->viewport;
         return viewport();
     }
+    bool fills_window() const noexcept override { return fills_window_; }
     void set_display_metrics(std::uint32_t backing_width,std::uint32_t backing_height,double backing_scale)noexcept override{
         enqueue([backing_width,backing_height,backing_scale](host::Session& s){
             s.set_display_metrics(backing_width,backing_height,backing_scale);
@@ -124,8 +127,22 @@ public:
     }
     std::optional<host::Frame> advance_frame()override{return take({});}
     std::optional<host::Frame> advance_frame_into(std::span<std::uint8_t> target)override{return take(target);}
-    void pointer_event(host::PointerEvent e)noexcept override{enqueue([this,e](host::Session& s){s.pointer_event(e);control_secondary_click_.store(s.maps_control_left_to_secondary_click(),std::memory_order_release);});}
-    void scroll_event(host::ScrollEvent e)noexcept override{enqueue([e](host::Session& s){s.scroll_event(e);});}
+    std::optional<host::Frame> advance_frame_into(std::span<std::uint8_t> target, host::Viewport viewport) override {
+        return take(target, viewport);
+    }
+    void pointer_event(host::PointerEvent event) noexcept override {
+        enqueue([this, event](host::Session& session) mutable {
+            sync_input_coordinates(event, session);
+            session.pointer_event(event);
+            control_secondary_click_.store(session.maps_control_left_to_secondary_click(), std::memory_order_release);
+        });
+    }
+    void scroll_event(host::ScrollEvent event) noexcept override {
+        enqueue([event](host::Session& session) mutable {
+            sync_input_coordinates(event, session);
+            session.scroll_event(event);
+        });
+    }
     void key_event(host::KeyEvent e)noexcept override{
         try{
             const std::string characters(e.characters),plain(e.characters_ignoring_modifiers);
@@ -139,6 +156,16 @@ public:
         camera_clock_.observe(pulse);
     }
 private:
+    template<class Event>
+    static void sync_input_coordinates(Event& event, const host::Session& session) noexcept {
+        if (!event.input_viewport.width || !event.input_viewport.height || !session.fills_window()) return;
+        const auto viewport = session.viewport();
+        const auto point = host::remap_viewport_point({event.x, event.y}, event.input_viewport, viewport);
+        event.x = point.x;
+        event.y = point.y;
+        event.input_viewport = viewport;
+    }
+
     void notify_ready(const std::shared_ptr<ReadyHandler>& handler)noexcept{
         if(!handler||!handler->active.load(std::memory_order_acquire))return;
         try{handler->callback();}catch(...){fail(std::current_exception());}
@@ -150,7 +177,7 @@ private:
         try{std::lock_guard lock(mutex_);if(!stopping_)inputs_.emplace_back(std::move(event));condition_.notify_all();}
         catch(...){fail(std::current_exception());}
     }
-    std::optional<host::Frame> take(std::span<std::uint8_t> target){
+    std::optional<host::Frame> take(std::span<std::uint8_t> target, host::Viewport viewport = {}){
         std::shared_ptr<Packet> packet;
         {
             std::lock_guard lock(mutex_);
@@ -158,6 +185,7 @@ private:
             if(!producer_.joinable())producer_=std::thread([this]{produce();});
             if(ready_.empty()){++empty_polls_;return std::nullopt;}
             const auto& front = ready_.front();
+            if (viewport.width && viewport.height && front->viewport != viewport) return std::nullopt;
             if(!front->scene&&!front->pixels.empty()&&!target.empty()&&target.size()!=front->pixels.size()){
                 return std::nullopt;
             }
@@ -259,6 +287,7 @@ private:
     std::atomic<std::uint64_t> viewport_;
     host::FrameClock::duration interval_;
     const std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_;
+    const bool fills_window_;
     std::atomic<bool> software_cursor_;
     std::atomic<bool> control_secondary_click_;
     std::atomic<bool> reset_clock_{false};
