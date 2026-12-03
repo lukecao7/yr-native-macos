@@ -2,6 +2,7 @@
 #include "combat.h"
 
 #include "navigation/flow_repair.h"
+#include "navigation/packed_min_heap.h"
 
 #include <algorithm>
 #include <array>
@@ -555,11 +556,14 @@ void Navigator::prepare_bodies(const World& world) {
     if (body_cells_.size() != map.tiles.size()) body_cells_.assign(map.tiles.size(), {});
     else for (const int index : body_touched_) body_cells_[index] = {};
     body_touched_.clear();
+    shared_body_cells_.clear();
     for (const auto& body : world.entities) if (body.hp && map.contains(body.position)) {
         const int index = map.index(body.position);
         auto& cell = body_cells_[index];
         cell.slots.add(body.subcell, body.side);
+        cell.has_whole_body |= body.subcell == whole_cell;
         if (cell.owner == no_entity && !cell.ambiguous) body_touched_.push_back(index);
+        if (cell.owner != no_entity && !cell.ambiguous) shared_body_cells_.push_back(body.position);
         if (body.id == no_entity || cell.owner != no_entity || cell.ambiguous) cell.ambiguous = true;
         else cell.owner = body.id;
     }
@@ -795,8 +799,79 @@ std::optional<Cell> Navigator::next(const World& world, Cell from, Cell goal, En
             leads_closed_goal_cycle(world, grid, *requester, *this))
             choices = rank_moves(grid, from, routes, occupied, sample, crossed, true);
     }
-    if (!choices.count) return std::nullopt;
-    return choices.cells[0];
+    const auto preferred = choices.count ? std::optional{choices.cells[0]} : std::nullopt;
+    if (mover && mover->position == from && mover->destination == goal && !profile && !choices.incomplete) {
+        if (const auto bypass = bypass_friendly_stack(map, *mover, preferred)) return bypass;
+    }
+    return preferred;
+}
+
+std::optional<Cell> Navigator::bypass_friendly_stack(const Map& map, const Entity& mover,
+                                                    std::optional<Cell> preferred) const {
+    constexpr int radius = 8;
+    constexpr int span = radius * 2 + 1;
+    const Cell from = mover.position;
+    const Cell goal = mover.destination;
+    if (shared_body_cells_.empty() || mover.order != OrderKind::Move || mover.subcell != whole_cell ||
+        !map.contains(from) || !map.contains(goal) || from == goal || grid_distance(from, goal) > radius)
+        return std::nullopt;
+
+    const FlowGrid grid{map, blocked_, std::max(minimum_flow_extent, width_),
+                        std::max(minimum_flow_extent, height_)};
+    const auto mobile_occupied = [&](Cell cell) {
+        return body_cells_[map.index(cell)].slots.slots || transient_occupied(cell, mover.id);
+    };
+    const int start = grid.index(from);
+    const int end = grid.index(goal);
+    if (grid.blocked[start] || grid.blocked[end] || mobile_occupied(goal)) return std::nullopt;
+
+    const auto in_window = [&](Cell cell) { return grid_distance(cell, goal) <= radius; };
+    const auto stacked_friends = [&](Cell cell) {
+        const auto& bodies = body_cells_[map.index(cell)];
+        return in_window(cell) && !bodies.has_whole_body &&
+               bodies.slots.owners == (1U << side_index(mover.side));
+    };
+    if (std::none_of(shared_body_cells_.begin(), shared_body_cells_.end(), stacked_friends))
+        return std::nullopt;
+
+    // Keep the destination fixed. Reverse distances through the live traffic
+    // give each accepted step a cheaper continuation, even uphill in the static field.
+    const auto local_index = [&](Cell cell) {
+        return (cell.y - goal.y + radius) * span + cell.x - goal.x + radius;
+    };
+    std::array<std::int32_t, span * span> costs;
+    costs.fill(-1);
+    costs[local_index(goal)] = 0;
+    navigation::detail::PackedMinHeap4 pending;
+    pending.emplace(0, end);
+    std::optional<Cell> first_step;
+    while (!pending.empty()) {
+        const auto node = pending.top();
+        pending.pop();
+        const auto cost = node.first;
+        const auto index = node.second;
+        const Cell here = grid.cell(index);
+        if (cost != costs[local_index(here)]) continue;
+        if (index == start) return first_step == preferred ? std::nullopt : first_step;
+
+        navigation::detail::for_flow_neighbour(grid.width, grid.height, grid.blocked, index,
+            [&](int predecessor, std::int32_t edge) {
+                const Cell cell = grid.cell(predecessor);
+                if (!in_window(cell) || transient_crossed(cell, here, mover.id)) return;
+                const bool first = predecessor == start;
+                if (first ? !prepared_step_allowed(mover.id, here) : mobile_occupied(cell)) return;
+                auto& best = costs[local_index(cell)];
+                const auto candidate = cost + edge;
+                if (best >= 0 && candidate >= best) {
+                    if (first && candidate == best && preferred == here) first_step = here;
+                    return;
+                }
+                if (first) first_step = here;
+                best = candidate;
+                pending.emplace(best, predecessor);
+            }, edges_);
+    }
+    return std::nullopt;
 }
 
 std::size_t Navigator::ranked_static_steps(const World& world, Cell from, Cell goal,
@@ -925,6 +1000,13 @@ void tick_combat(World& world, Navigator& navigator) {
         intent.moves = rank_moves(grid, unit.position, intent.goals, destination_occupied, sample, crossed);
         if (!intent.moves.count && !intent.moves.incomplete && leads_closed_goal_cycle(snapshot, grid, unit, navigator))
             intent.moves = rank_moves(grid, unit.position, intent.goals, destination_occupied, sample, crossed, true);
+        if (!intent.region_profile && !intent.moves.incomplete) {
+            const auto preferred = intent.moves.count ? std::optional{intent.moves.cells[0]} : std::nullopt;
+            if (const auto bypass = navigator.bypass_friendly_stack(snapshot.map, unit, preferred)) {
+                intent.moves.cells[0] = *bypass;
+                intent.moves.count = 1;
+            }
+        }
     };
     {
         profiling::Scope workers(navigator.profile_, Phase::WorkersWall);
