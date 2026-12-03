@@ -4,6 +4,13 @@
 
 ## 2026-12-03
 
+### R43 窗口与战术指令反馈
+
+- 可变视口的 macOS 会话会把游戏帧的宽高同步给显示和输入。用公开自制场景从窗口切到全屏再切回，实际收到 1602×1058、3840×2248、1602×1058 三组画面，Metal 共呈现 435 帧。[PR #275](https://github.com/lukecao7/yr-native-macos/pull/275)
+- 公开运行时增加战术连线、起终点方块及目标角框的绘制工具。端点在屏幕外时仍显示落在视口内的线段。公开 RTS 测试和开启未定义行为检查的独立绘线测试均已通过。[PR #276](https://github.com/lukecao7/yr-native-macos/pull/276)
+- 本机 R43 候选通过 18 组专项回归。从游戏的载入菜单打开 R41 存档，保留 40 辆车和 10,000 资金；再存入新槽并读回，单位和资金一致。另一份 R42 旧档续跑 600 步后，存档逐字节一致。
+- 对照 Win32 设置页时发现，候选的战术目标线可以从配置文件开关，玩家在设置页还无法切换。总协调继续验证设置开关、十分钟前台对局和 1,200 单位显示帧间隔。当前正式版为 R42。[玩家验收 #10](https://github.com/lukecao7/yr-native-macos/issues/10)
+
 ### R42 实机试玩与公开运行时
 
 - 窗口重新获得焦点后的第一次点击已接通，提交帧会同时发布宽高，战场和侧栏使用同一显示比例。见 [#269](https://github.com/lukecao7/yr-native-macos/pull/269)、[#270](https://github.com/lukecao7/yr-native-macos/pull/270) 和 [#271](https://github.com/lukecao7/yr-native-macos/pull/271)。
