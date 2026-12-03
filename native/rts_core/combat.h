@@ -163,6 +163,8 @@ private:
     };
     void prepare_bodies(const World& world);
     void prepare_transient(const Map& map);
+    std::optional<Cell> bypass_friendly_stack(const Map&, const Entity&,
+                                              std::optional<Cell> preferred) const;
     using RegionFieldKey = std::pair<int, std::size_t>;
     using RegionField = std::vector<std::int64_t>;
     std::optional<std::size_t> region_profile(const World&, EntityId) const noexcept;
@@ -189,6 +191,7 @@ private:
     std::vector<PreparedMoveStep> prepared_move_steps_;
     std::vector<BodyCell> body_cells_;
     std::vector<int> body_touched_;
+    std::vector<Cell> shared_body_cells_;
     std::vector<unsigned char> blocked_;
     std::vector<unsigned char> edges_;
     std::vector<std::uint8_t> obstacle_mask_;
