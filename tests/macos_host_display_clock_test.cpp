@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "macos_host/display_clock.h"
+#include "macos_host/fixed_presentation_clock.h"
 
 #include <array>
 #include <cassert>
@@ -9,6 +10,14 @@ using coastal::macos_host::DisplayClock;
 using coastal::macos_host::PresentedFrame;
 
 int main() {
+    // A binary-exact period pins the boundary where another scan becomes necessary.
+    using coastal::macos_host::fixed_presentation_cutoff;
+    constexpr double output = 64., period = 1. / 64.;
+    assert(fixed_presentation_cutoff(output, period, output - period) == output + 1.5 * period);
+    assert(fixed_presentation_cutoff(output, period, output + .5 * period) == output + 1.5 * period);
+    assert(fixed_presentation_cutoff(output, period, output + .75 * period) == output + 2.5 * period);
+    assert(fixed_presentation_cutoff(output, period, output + 4.75 * period) == output + 6.5 * period);
+
     DisplayClock clock;
     const auto empty = clock.summarize_sorted({});
     assert(empty.valid_callbacks == 0 && empty.unique_times == 0 && !empty.first_seconds && !empty.average_fps);
