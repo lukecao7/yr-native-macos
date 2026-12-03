@@ -21,6 +21,13 @@ int main() {
     image = {};
     assert(draw(scene, {13,9}, {13,9}, 6, 4, 2, paint));
     assert(image[6][10] == 4 && image[9][13] == 4 && image[5][10] == 0);
+    image = {};
+    assert(draw(scene, {11,8}, {-3,-6}, 3, 3, 7, paint));
+    for (int x = 3; x <= 9; ++x) {
+        assert(image[x-3][x] == 3);
+        assert(image[x-2][x] == 7);
+    }
+    assert(image[7][10] == 3 && image[9][12] == 3);
     assert(!draw(scene, {-2,2}, {-2,8}, 3, 1, 2, paint));
     assert(!draw(Clip{0,0}, {0,0}, {0,0}, 1, 1, 2, paint));
 }
