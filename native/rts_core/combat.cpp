@@ -561,6 +561,7 @@ void Navigator::prepare_bodies(const World& world) {
         const int index = map.index(body.position);
         auto& cell = body_cells_[index];
         cell.slots.add(body.subcell, body.side);
+        cell.has_whole_body |= body.subcell == whole_cell;
         if (cell.owner == no_entity && !cell.ambiguous) body_touched_.push_back(index);
         if (cell.owner != no_entity && !cell.ambiguous) shared_body_cells_.push_back(body.position);
         if (body.id == no_entity || cell.owner != no_entity || cell.ambiguous) cell.ambiguous = true;
@@ -825,11 +826,10 @@ std::optional<Cell> Navigator::bypass_friendly_stack(const Map& map, const Entit
     if (grid.blocked[start] || grid.blocked[end] || mobile_occupied(goal)) return std::nullopt;
 
     const auto in_window = [&](Cell cell) { return grid_distance(cell, goal) <= radius; };
-    constexpr unsigned all_foot_slots = (1U << subcell_offsets.size()) - 1;
     const auto stacked_friends = [&](Cell cell) {
-        const auto slots = body_cells_[map.index(cell)].slots;
-        return in_window(cell) && slots.owners == (1U << side_index(mover.side)) &&
-               slots.slots != all_foot_slots;
+        const auto& bodies = body_cells_[map.index(cell)];
+        return in_window(cell) && !bodies.has_whole_body &&
+               bodies.slots.owners == (1U << side_index(mover.side));
     };
     if (std::none_of(shared_body_cells_.begin(), shared_body_cells_.end(), stacked_friends))
         return std::nullopt;

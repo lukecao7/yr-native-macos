@@ -159,6 +159,7 @@ private:
     struct BodyCell {
         EntityId owner = no_entity;
         bool ambiguous = false;
+        bool has_whole_body = false;
         SubcellOccupancy slots;
     };
     void prepare_bodies(const World& world);

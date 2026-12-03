@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "rts_core/combat.h"
+#include "rts_core/snapshot.h"
 
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 using namespace coastal::rts;
 
-enum class Scenario { Clear, Friendly, Prepared, Enemy, Single, Overlay, Edge, LateClaim, Weighted };
+enum class Scenario { Clear, Friendly, Full, WholeBody, Prepared, Enemy, Single, Overlay, Edge, LateClaim, Weighted };
 
 constexpr Cell start{1, 2};
 constexpr Cell crossing{2, 2};
@@ -44,8 +46,19 @@ World track() {
     for (const auto row : rows)
         for (const char tile : row)
             world.map.tiles.push_back({tile == '.' ? Terrain::Ground : Terrain::Rock});
-    world.rules.spec(UnitKind::Sentinel) = {.hp = 60, .move_period = 1};
-    world.rules.spec(UnitKind::Pioneer) = {.hp = 20, .move_period = 1};
+    world.rules.cargo_capacity = world.rules.harvest_ticks = 1;
+    for (unsigned index = 0; index < static_cast<unsigned>(UnitKind::Count); ++index) {
+        const auto kind = static_cast<UnitKind>(index);
+        auto& spec = world.rules.spec(kind);
+        spec.hp = 20;
+        spec.vision = 1;
+        spec.move_period = !is_building(kind);
+        spec.train_ticks = is_producible(kind);
+        spec.cost = kind != UnitKind::Pioneer && kind != UnitKind::Hub;
+    }
+    world.rules.spec(UnitKind::Generator).power = 1;
+    world.rules.spec(UnitKind::Depot).power = -1;
+    world.rules.spec(UnitKind::Workshop).power = -1;
     return world;
 }
 
@@ -53,15 +66,36 @@ std::vector<Cell> run(Scenario scenario, unsigned threads) {
     auto world = track();
     const auto vehicle = add(world, UnitKind::Sentinel, Side::Blue, start);
 
-    std::vector<EntityId> infantry;
+    std::vector<EntityId> blockers;
+    const bool full = scenario == Scenario::Full;
+    const bool mixed = scenario == Scenario::WholeBody;
+    const bool should_bypass = scenario == Scenario::Friendly || full || scenario == Scenario::Prepared;
     if (scenario != Scenario::Clear) {
         const auto side = scenario == Scenario::Enemy ? Side::Copper : Side::Blue;
-        const unsigned count = scenario == Scenario::Single ? 1 : 3;
+        std::size_t count = 3;
+        if (full) count = subcell_offsets.size();
+        if (mixed) count = 2;
+        if (scenario == Scenario::Single) count = 1;
         for (std::uint8_t slot = 0; slot < count; ++slot) {
-            const auto id = add(world, UnitKind::Pioneer, side, crossing, slot);
-            world.find(id)->order = OrderKind::Hold;
-            infantry.push_back(id);
+            const bool whole = mixed && slot == 0;
+            // Normal spawning caps shared infantry at three. These two fixtures
+            // model already populated save cells, which can hold either mask.
+            const Cell spawn_cell = slot >= 3 || (mixed && slot != 0) ? lower_lane : crossing;
+            const auto id = add(world, whole ? UnitKind::Sentinel : UnitKind::Pioneer,
+                                side, spawn_cell, whole ? whole_cell : slot);
+            auto* actor = world.find(id);
+            actor->position = crossing;
+            actor->order = OrderKind::Hold;
+            blockers.push_back(id);
         }
+    }
+    if (full || mixed) {
+        std::string error;
+        auto loaded = decode_snapshot(encode_snapshot(world), error);
+        if (!loaded) throw std::runtime_error("could not round-trip occupied save cells: " + error);
+        world = std::move(*loaded);
+        constexpr unsigned full_mask = (1U << subcell_offsets.size()) - 1U;
+        require(world.cell_occupancy(crossing).slots == full_mask, "fixture did not load a full foot-slot mask");
     }
 
     Navigator navigation(threads);
@@ -97,8 +131,7 @@ std::vector<Cell> run(Scenario scenario, unsigned threads) {
         const auto next = navigation.next(world, before, goal, vehicle);
         if (tick == 0 && scenario == Scenario::Clear)
             require(next == crossing, "clear route lost its ordinary first step");
-        if (tick == 0 && (scenario == Scenario::Friendly || scenario == Scenario::Prepared ||
-                          scenario == Scenario::LateClaim)) {
+        if (tick == 0 && (should_bypass || scenario == Scenario::LateClaim)) {
             std::array<Cell, 8> static_steps;
             require(next == bypass_entry &&
                         navigation.ranked_static_steps(world, before, goal, static_steps, vehicle) == 1 &&
@@ -118,15 +151,15 @@ std::vector<Cell> run(Scenario scenario, unsigned threads) {
                     "Core committed a step different from the owner query or crossed an illegal edge");
             trail.push_back(after);
         }
-        for (const auto id : infantry) {
+        for (const auto id : blockers) {
             const auto* actor = world.find(id);
             require(actor->position == crossing && actor->order == OrderKind::Hold,
-                    "the vehicle displaced infantry holding the crossing");
+                    "the vehicle displaced an actor holding the crossing");
         }
         navigation.set_transient_occupancy({});
     }
 
-    if (scenario == Scenario::Clear || scenario == Scenario::Friendly || scenario == Scenario::Prepared) {
+    if (scenario == Scenario::Clear || should_bypass) {
         require(world.find(vehicle)->order == OrderKind::Idle, "the original Move did not finish");
         require(trail == (scenario == Scenario::Clear ? direct : around), "the vehicle used an unexpected trail");
     } else {
@@ -139,14 +172,15 @@ std::vector<Cell> run(Scenario scenario, unsigned threads) {
 
 int main() {
     try {
-        for (const auto scenario : {Scenario::Clear, Scenario::Friendly, Scenario::Prepared, Scenario::Enemy,
+        for (const auto scenario : {Scenario::Clear, Scenario::Friendly, Scenario::Full,
+                                    Scenario::WholeBody, Scenario::Prepared, Scenario::Enemy,
                                     Scenario::Single, Scenario::Overlay, Scenario::Edge,
                                     Scenario::LateClaim, Scenario::Weighted}) {
             const auto serial = run(scenario, 1);
             require(run(scenario, 4) == serial && run(scenario, 8) == serial,
                     "the vehicle trail changed with worker count");
         }
-        std::cout << "FRIENDLY_STACK_BYPASS_PASS clear friendly prepared enemy single overlay edge late-claim weighted workers=1,4,8\n";
+        std::cout << "FRIENDLY_STACK_BYPASS_PASS clear friendly full-foot-slots whole-body prepared enemy single overlay edge late-claim weighted workers=1,4,8\n";
     } catch (const std::exception& error) {
         std::cerr << "FRIENDLY_STACK_BYPASS_FAIL " << error.what() << '\n';
         return 1;
