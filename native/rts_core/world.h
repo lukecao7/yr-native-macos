@@ -39,7 +39,8 @@ struct Tile {
     }
 };
 
-inline constexpr std::size_t max_houses = 8;
+inline constexpr std::size_t max_houses = 16;
+using HouseMask = std::uint16_t;
 
 struct Map {
     static constexpr int max_dimension = 512;
@@ -88,7 +89,10 @@ struct Map {
     }
 };
 
-enum class Side : std::uint8_t { Blue, Copper, House3, House4, House5, House6, House7, House8 };
+enum class Side : std::uint8_t {
+    Blue, Copper, House3, House4, House5, House6, House7, House8,
+    House9, House10, House11, House12, House13, House14, House15, House16
+};
 constexpr std::size_t side_index(Side side) noexcept { return static_cast<std::size_t>(side); }
 // A body reserves its whole tile unless the owning rules give it a foot slot.
 // A cell has five possible foot positions but only three simultaneous occupants.
@@ -100,11 +104,11 @@ constexpr Cell subcell_offset(std::uint8_t slot) noexcept {
 
 struct SubcellOccupancy {
     std::uint8_t slots = 0;
-    std::uint8_t owners = 0;
+    HouseMask owners = 0;
     void add(std::uint8_t slot, Side side) noexcept {
         if (side_index(side) >= max_houses) return;
         slots |= slot < subcell_offsets.size() ? static_cast<std::uint8_t>(1U << slot) : 31U;
-        owners |= static_cast<std::uint8_t>(1U << side_index(side));
+        owners |= static_cast<HouseMask>(1U << side_index(side));
     }
     void merge(SubcellOccupancy other) noexcept { slots |= other.slots; owners |= other.owners; }
     std::optional<std::uint8_t> reserve(std::uint8_t preferred, Side side) const noexcept {
@@ -239,13 +243,14 @@ struct SideState {
 
 // The first four values are on disk in legacy two-house saves.
 enum class MatchResult : std::uint8_t {
-    Running, BlueWon, CopperWon, Draw, House3Won, House4Won, House5Won, House6Won, House7Won, House8Won
+    Running, BlueWon, CopperWon, Draw, House3Won, House4Won, House5Won, House6Won, House7Won, House8Won,
+    House9Won, House10Won, House11Won, House12Won, House13Won, House14Won, House15Won, House16Won
 };
 constexpr MatchResult victory_for(Side house) noexcept {
     return static_cast<MatchResult>(side_index(house) + (side_index(house) < 2 ? 1 : 2));
 }
 constexpr std::optional<Side> winning_house(MatchResult result) noexcept {
-    if (result == MatchResult::Running || result == MatchResult::Draw || result > MatchResult::House8Won)
+    if (result == MatchResult::Running || result == MatchResult::Draw || result > MatchResult::House16Won)
         return std::nullopt;
     const auto value = static_cast<unsigned>(result);
     return static_cast<Side>(value - (result < MatchResult::Draw ? 1 : 2));
@@ -286,7 +291,7 @@ struct World {
     EntityId next_id = 1;
     MatchResult result = MatchResult::Running;
 
-    std::uint8_t defeated_houses = 0; // mid-match eliminations in a game with three or more houses
+    HouseMask defeated_houses = 0; // mid-match eliminations in a game with three or more houses
     std::size_t house_count() const noexcept { return map.house_count(); }
     std::span<SideState> active_sides() noexcept { return std::span{sides}.first(house_count()); }
     std::span<const SideState> active_sides() const noexcept { return std::span{sides}.first(house_count()); }
@@ -297,7 +302,7 @@ struct World {
     }
     void mark_house_defeated(Side value) noexcept {
         if (house_count() > 2 && side_index(value) < house_count())
-            defeated_houses |= static_cast<std::uint8_t>(1U << side_index(value));
+            defeated_houses |= static_cast<HouseMask>(1U << side_index(value));
     }
     SideState& side(Side value) noexcept { return sides[side_index(value)]; }
     const SideState& side(Side value) const noexcept { return sides[side_index(value)]; }

@@ -91,11 +91,11 @@ constexpr Color highlight = color(224, 244, 237);
 constexpr Color resource_gold = color(235, 180, 89);
 
 Color faction_color(Side side) {
-    constexpr std::array<Color, max_houses> colors{
+    constexpr std::array colors{
         color(96, 201, 240), color(236, 146, 103), color(124, 201, 105), color(200, 125, 217),
         color(244, 216, 107), color(225, 104, 106), color(102, 210, 185), color(203, 203, 208),
     };
-    return colors[side_index(side)];
+    return colors[side_index(side) % colors.size()];
 }
 
 class Canvas {

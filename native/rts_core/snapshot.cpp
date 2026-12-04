@@ -27,6 +27,8 @@ constexpr std::uint16_t ai_version = 2;
 constexpr std::uint16_t topology_version = 3;
 constexpr std::uint16_t subcell_version = 4;
 constexpr std::uint16_t roster_version = 5;
+// V5 rosters through eight houses retain their original one-byte mask.
+constexpr std::uint8_t narrow_roster_limit = 8;
 // The flag extends only the group row, preserving every base version's fields.
 constexpr std::uint16_t zero_group_flag = 0x8000;
 constexpr std::size_t snapshot_limit = 16 * 1024 * 1024;
@@ -453,7 +455,11 @@ std::vector<std::uint8_t> encode_snapshot(const World& world) {
     writer(static_cast<std::uint16_t>(version | (has_zero_group ? zero_group_flag : 0)));
     world_fields(writer, world);
     writer(static_cast<std::uint16_t>(world.map.width), static_cast<std::uint16_t>(world.map.height));
-    if (version >= roster_version) writer(houses, world.defeated_houses);
+    if (version >= roster_version) {
+        writer(houses);
+        if (houses <= narrow_roster_limit) writer(static_cast<std::uint8_t>(world.defeated_houses));
+        else writer(world.defeated_houses);
+    }
     for (const Cell start : std::span{world.map.starts}.first(houses)) cell_fields(writer, start);
     for (const Tile& tile : world.map.tiles) writer(tile.terrain, tile.height, tile.resource);
     rules_fields(writer, world.rules);
@@ -515,8 +521,15 @@ std::optional<World> decode_snapshot(std::span<const std::uint8_t> bytes, std::s
         world.map.height = height;
         std::uint8_t houses = 2;
         if (version >= roster_version) {
-            reader(houses, world.defeated_houses);
+            reader(houses);
             if (houses < 3 || houses > max_houses) throw std::invalid_argument("Invalid house count in save.");
+            if (houses <= narrow_roster_limit) {
+                std::uint8_t defeated = 0;
+                reader(defeated);
+                world.defeated_houses = defeated;
+            } else {
+                reader(world.defeated_houses);
+            }
         }
         for (Cell& start : std::span{world.map.starts}.first(houses)) cell_fields(reader, start);
         if (world.house_count() != houses) throw std::invalid_argument("Missing house start in save.");

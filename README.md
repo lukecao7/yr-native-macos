@@ -21,6 +21,8 @@ EA has not endorsed and does not support this product.
 
 ## 这次开放了什么
 
+通用模拟内核支持最多 16 个阵营，各自持有资金、视野和胜败状态。通过 `World` 建立的多阵营对局可以保存和恢复。公开 `COASTAL_MAP` v1 文本地图仍支持最多 8 个出生点。
+
 当前公开项目自有的 C++ 网格导航、模拟耗时统计，以及配套的独立测试。代码来自 CoastalCommand 工程，保留原有命名空间及 GPL-3.0-only 许可。它可以单独构建，无需游戏安装、游戏素材或图形引擎。
 
 - `native/navigation/flow_cache.*` 按目标格缓存距离场。多个单位要去同一个地点时，可以共用一次计算。地图变化后的局部修复和以多线程准备距离场也在这个模块里。
