@@ -135,12 +135,12 @@ void World::tick(Navigator& navigator) {
     if (result == MatchResult::Running) {
         tick_economy(*this);
         tick_combat(*this, navigator);
-        std::uint8_t alive = 0;
+        HouseMask alive = 0;
         for (const auto& entity : entities) if (entity.hp)
-            alive |= static_cast<std::uint8_t>(1U << side_index(entity.side));
-        alive &= static_cast<std::uint8_t>(~defeated_houses);
+            alive |= static_cast<HouseMask>(1U << side_index(entity.side));
+        alive &= static_cast<HouseMask>(~defeated_houses);
         const auto count = house_count();
-        if (count > 2) defeated_houses = static_cast<std::uint8_t>(((1U << count) - 1U) & ~alive);
+        if (count > 2) defeated_houses = static_cast<HouseMask>(((1U << count) - 1U) & ~alive);
         if (!alive) result = MatchResult::Draw;
         else if (std::has_single_bit(alive)) result = victory_for(static_cast<Side>(std::countr_zero(alive)));
     }

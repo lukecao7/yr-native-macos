@@ -2,6 +2,7 @@
 #include "rts_ai/strategy.h"
 #include "rts_core/combat.h"
 #include "rts_core/economy.h"
+#include "rts_core/iso.h"
 #include "rts_core/match.h"
 #include "rts_core/snapshot.h"
 
@@ -20,7 +21,7 @@ void require(bool value, const char* message) {
 World opening(const Rules& rules, std::size_t count) {
     World world;
     world.rules = rules;
-    world.map.width = 120;
+    world.map.width = std::max(120, 15 * static_cast<int>(count));
     world.map.height = 12;
     world.map.tiles.resize(world.map.width * world.map.height);
     for (std::size_t i = 0; i < count; ++i) world.map.starts[i] = {4 + 15 * int(i), 5};
@@ -145,12 +146,73 @@ void check_open_match(const std::filesystem::path& directory) {
 
 void save_round_trip(const World& world) {
     const auto saved = encode_snapshot(world);
-    require(saved[4] == 5, "A multi-house game selects snapshot format 5.");
+    require(saved[4] == 5 && saved[5] == 0, "A multi-house game selects snapshot format 5.");
     std::string error;
     const auto restored = decode_snapshot(saved, error);
     require(restored && error.empty() && restored->house_count() == world.house_count() &&
             restored->defeated_houses == world.defeated_houses && encode_snapshot(*restored) == saved,
             "House slots, production queues, funds, groups, AI memory, vision sources and result round-trip.");
+}
+
+void check_snapshot_roster_bounds(const Rules& rules) {
+    // Signature, version, simulation fields and dimensions precede the V5 roster.
+    constexpr std::size_t count_offset = 31;
+    constexpr std::size_t mask_offset = count_offset + 1;
+    for (const auto count : {8U, 9U, 16U}) {
+        auto world = opening(rules, count);
+        const auto last = static_cast<Side>(count - 1);
+        world.mark_house_defeated(last);
+        const auto mask = static_cast<HouseMask>(1U << (count - 1));
+        const auto bytes = encode_snapshot(world);
+        require(bytes[count_offset] == count && bytes[mask_offset] == (mask & 0xffU),
+                "V5 stores the house count and low elimination byte at fixed offsets.");
+        if (count <= 8) {
+            require(bytes[mask_offset + 1] == world.map.starts[0].x,
+                    "The last legacy roster keeps its one-byte elimination mask.");
+        } else {
+            require(bytes[mask_offset + 1] == (mask >> 8) && bytes[mask_offset + 2] == world.map.starts[0].x,
+                    "An extended roster stores the high elimination byte before the first start.");
+        }
+        save_round_trip(world);
+    }
+
+    const auto bytes = encode_snapshot(opening(rules, 9));
+    const auto reject = [&](std::size_t offset, std::uint8_t value, const char* description) {
+        auto malformed = bytes;
+        malformed[offset] = value;
+        std::uint64_t checksum = 14695981039346656037ULL;
+        for (const auto byte : std::span{malformed}.first(malformed.size() - sizeof(checksum))) {
+            checksum = (checksum ^ byte) * 1099511628211ULL;
+        }
+        for (auto& byte : std::span{malformed}.last(sizeof(checksum))) {
+            byte = static_cast<std::uint8_t>(checksum);
+            checksum >>= 8;
+        }
+        std::string error;
+        require(!decode_snapshot(malformed, error) && !error.empty(), description);
+    };
+    reject(count_offset, 2, "V5 rejects a roster below its minimum.");
+    reject(count_offset, 17, "V5 rejects a roster above sixteen houses.");
+    reject(mask_offset + 1, 2, "V5 rejects an elimination bit outside the active roster.");
+}
+
+void check_extended_view(const Rules& rules) {
+    const auto world = opening(rules, 16);
+    constexpr int width = 192;
+    constexpr int height = 144;
+    Camera camera;
+    camera.center_on(world.map.starts.back(), world.map);
+    std::vector<std::uint8_t> pixels(width * height * 4);
+    ViewOverlay overlay;
+    overlay.side = Side::House16;
+    require(render_isometric(world, camera, overlay, pixels, width, height),
+            "The isometric renderer accepts the sixteenth house and its bodies.");
+    const auto hub = project_cell(world.map, camera, world.map.starts.back(), width, height);
+    require(pick_entity(world, camera, {hub.x, hub.y - 10}, width, height) != no_entity,
+            "The sixteenth house's visible hub is pickable.");
+    overlay.side = static_cast<Side>(16);
+    require(!render_isometric(world, camera, overlay, pixels, width, height),
+            "A seventeenth overlay house remains outside the supported roster.");
 }
 
 std::vector<std::uint8_t> play(const Rules& rules, std::size_t count, unsigned lanes) {
@@ -168,7 +230,7 @@ std::vector<std::uint8_t> play(const Rules& rules, std::size_t count, unsigned l
     train.unit = UnitKind::Skirmisher;
     require(world.apply(train) && world.side(last).funds + rules.spec(train.unit).cost == last_funds &&
             world.side(neighbor).funds == neighbor_funds && world.side(neighbor).queue.empty(),
-            "The third or eighth house pays for its queue without using another house's resources.");
+            "A house pays for its own queue without using another house's resources.");
     SpatialIndex spatial;
     spatial.rebuild(world);
     const auto& unit = *world.find(world.side(last).selected.front());
@@ -180,7 +242,7 @@ std::vector<std::uint8_t> play(const Rules& rules, std::size_t count, unsigned l
     const auto unit_id = scripted.side(last).selected.front();
     ai::drive_scripted(scripted, last, UnitKind::Skirmisher);
     require(scripted.find(unit_id)->destination == scripted.map.starts[count - 2],
-            "A scripted AI in slot three or eight attacks its closest surviving opponent.");
+            "The scripted AI attacks its closest surviving opponent.");
     scripted.mark_house_defeated(neighbor);
     ai::drive_scripted(scripted, last, UnitKind::Skirmisher);
     require(scripted.find(unit_id)->destination == scripted.map.starts[count - 3],
@@ -217,7 +279,7 @@ std::vector<std::uint8_t> play(const Rules& rules, std::size_t count, unsigned l
     world.tick(routes);
     require(winning_house(world.result) == last && world.result == victory_for(last) &&
             !world.house_defeated(last) && !valid_match_result(world.result, count - 1),
-            "The actual surviving house wins, including slots three and eight.");
+            "The actual surviving house wins, including the final supported slot.");
     save_round_trip(world);
     return encode_snapshot(world);
 }
@@ -231,9 +293,11 @@ int main(int argc, char** argv) {
         check_open_match(rules_path.parent_path());
         const auto rules = load_rules(rules_path, error);
         if (!rules) throw std::runtime_error(error);
-        for (auto count : {2U, 3U, 8U}) check_mobile_owners(*rules, count);
-        std::cout << "2/3/8 houses: every active foot/body/tail owner, closed houses and invalid spots checked\n";
-        for (auto count : {3U, 8U}) {
+        check_snapshot_roster_bounds(*rules);
+        check_extended_view(*rules);
+        for (auto count : {2U, 3U, 8U, 9U, 16U}) check_mobile_owners(*rules, count);
+        std::cout << "2/3/8/9/16 houses: every active foot/body/tail owner, closed houses and invalid spots checked\n";
+        for (auto count : {3U, 8U, 9U, 16U}) {
             const auto reference = play(*rules, count, 1);
             require(reference == play(*rules, count, 4) && reference == play(*rules, count, 8),
                     "House results, queues, authority and snapshots match at 1, 4 and 8 threads.");
