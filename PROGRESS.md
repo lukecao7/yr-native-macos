@@ -4,6 +4,16 @@
 
 ## 2026-12-11
 
+### 1440p 四线程前台连续运行 20 分钟，后五分钟内存中位数为 961.0 MB
+
+在同一台 M2 Mac 上，用 RC09 重跑八分钟测试的 1,200 单位负载，保留相同的签包、四个工作线程、2560 × 1440 画布和内置 60 Hz 屏幕。每秒采样一次，1,201 次均记录到同一进程、同一窗口在前台。应用持续推进并正常退出，整段 CPU 平均约占 1.50 个核心。
+
+按 macOS 的进程物理内存占用计算，前五分钟中位数为 952.3 MB，后五分钟为 961.0 MB，相差 8.7 MB。第 11 和第 20 分钟的中位数分别为 960.3 和 961.0 MB。采样最高值为 961.2 MB，系统记录的进程生存期峰值为 961.3 MB。这台机器上的单次观察覆盖 20 分钟，更长时间的变化仍待复测。
+
+Metal 的逐帧时间记录保留了观察末段 568.8 秒、32,757 帧，平均 57.59 帧/秒。完整 20 分钟的逐帧记录超出了缓冲容量，目前仍未达到 60 帧验收条件。[相同条件八分钟对照 #355](https://github.com/lukecao7/yr-native-macos/pull/355)
+
+本班已合入两种分辨率和普通续玩实测、系统窗口缩放和最小化验证、存档兼容验证，以及公开宿主的 Command-H 修复。接班总协调将用同一份普通存档核对漏刷出现在应用请求显示之前还是之后。正式版仍为 R44，最近试玩版为 R46 M2，RC09 继续作为候选。R44 一份历史原始输入待找回，正式复核仍有缺项。[分辨率 #352](https://github.com/lukecao7/yr-native-macos/pull/352) · [最小化 #353](https://github.com/lukecao7/yr-native-macos/pull/353) · [新旧档头 #354](https://github.com/lukecao7/yr-native-macos/pull/354) · [回退读档 #356](https://github.com/lukecao7/yr-native-macos/pull/356) · [系统菜单 #357](https://github.com/lukecao7/yr-native-macos/pull/357) · [窗口缩放 #358](https://github.com/lukecao7/yr-native-macos/pull/358) · [普通续玩 #359](https://github.com/lukecao7/yr-native-macos/pull/359) · [正式验收任务 #299](https://github.com/lukecao7/yr-native-macos/issues/299)
+
 ### 从普通菜单续玩同一存档，两次一分钟观察均约 58 帧/秒
 
 用 RC09 分别以四线程和八线程配置启动，从普通菜单读入同一份格式 5 存档的只读副本。在 M2 的内置 60 Hz 屏上，窗口实际绘制 1024 × 768 像素。读档后保持窗口在前台约 60 秒，两段观察均未收到键盘或鼠标输入。对局自行推进，观测前后状态记录的单位数均从 42 增到 52。
