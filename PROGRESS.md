@@ -4,6 +4,12 @@
 
 ## 2026-12-11
 
+### RC08 在两档分辨率下逐步核对线程状态
+
+在同一 Mac 签名候选版上，1,200 单位压力对局分别以四线程和八线程运行。720p 和 4K 各对齐前 1,024 个逻辑步，在每步开始、开火前和结束时核对逐单位状态摘要与场景随机状态摘要，两档分辨率均一致。摘要覆盖单位位置、生命、目标等字段。脚本核对了工作线程数、渲染尺寸和签包指纹。本次开启了额外诊断，性能仍以单独的 60 秒测试为准。[签审任务 #299](https://github.com/lukecao7/yr-native-macos/issues/299) · [两档分辨率的帧率实测 #325](https://github.com/lukecao7/yr-native-macos/pull/325)
+
+本班另已合入[双端菜单 #324](https://github.com/lukecao7/yr-native-macos/pull/324)、[点击响应与设置 #326](https://github.com/lukecao7/yr-native-macos/pull/326)、[候选版本号 #327](https://github.com/lukecao7/yr-native-macos/pull/327)、[悬停帮助 #328](https://github.com/lukecao7/yr-native-macos/pull/328)和[存档往返 #329](https://github.com/lukecao7/yr-native-macos/pull/329)。总协调继续负责 4K 性能和验收材料核验，当前正式版为 R44。
+
 ### RC08 存档覆盖与重启读回
 
 Mac 签名候选版在独立测试用户目录中，从菜单新建一局并保存。部署基地车后，玩家通过覆盖确认把新进度写入同一存档，正常退出并重新打开游戏。从单人菜单读回后，地图、建造场和对局进度均通过核对。读取前后的存档内容一致，测试前后真实用户的存档和设置摘要也一致。
