@@ -134,22 +134,40 @@ void bounded_trace(NSString* path) {
     }
 }
 
-void long_times_only_trace(NSString* dir) {
-    constexpr std::size_t complete_count = 20 * 60 * 60 + 1;
-    constexpr std::size_t capacity = 131'072;
-    constexpr std::size_t over_capacity = capacity + 17;
+void times_only_capacity() {
+    constexpr std::size_t default_capacity = 131'072;
     require(!host::presented_times_only_requested(nullptr) &&
             !host::presented_times_only_requested("") &&
             !host::presented_times_only_requested("0") &&
              host::presented_times_only_requested("1"), "Long capture must be explicitly enabled");
+    for (const char* value : {static_cast<const char*>(nullptr), "", "0", "-1", "+1", " 64", "64 ",
+                              "3.5", "0x100", "12x", "524289", "18446744073709551616"}) {
+        require(host::parse_presented_times_capacity(value) == default_capacity,
+                "Invalid capacity did not fall back to the default");
+    }
+    require(host::parse_presented_times_capacity("1") == 1 &&
+            host::parse_presented_times_capacity("262144") == 262'144 &&
+            host::parse_presented_times_capacity("524288") == 524'288, "Valid capacity was rejected");
+    host::PresentedTimesRing ring;
+    require(!ring.enable(0) && !ring.enable(524'289) && !ring.enabled() && ring.capacity() == 0,
+            "An unbounded or empty ring was allocated");
+    require(ring.enable() && ring.capacity() == default_capacity, "The default ring size changed");
+    ring.record(15.);
+    require(ring.enable(default_capacity) && !ring.enable(1) && ring.count() == 1 &&
+            ring.retained().front() == 15., "Repeated setup changed a running ring");
+}
+
+void long_times_only_trace(NSString* dir, std::size_t capacity, std::size_t minutes) {
+    const auto complete_count = minutes * 60 * 60 + 1;
+    const auto over_capacity = capacity + 17;
     host::PresentedTimesRing ring;
     ring.record(100.);
-    require(!ring.enabled() && ring.count() == 0 && ring.retained().empty(),
+    require(!ring.enabled() && ring.capacity() == 0 && ring.count() == 0 && ring.retained().empty(),
             "A disabled run allocated a timestamp ring");
-    require(ring.enable(), "Could not allocate the requested timestamp ring");
+    require(ring.enable(capacity) && ring.capacity() == capacity, "Could not allocate the requested timestamp ring");
 
     host::DisplayClock clock;
-    const auto time_at = [](std::size_t index) {
+    const auto time_at = [complete_count](std::size_t index) {
         // A duplicate and a reversed timestamp must survive in callback order.
         if (index == complete_count - 4) --index;
         if (index == complete_count - 2) index -= 2;
@@ -162,20 +180,26 @@ void long_times_only_trace(NSString* dir) {
             ring.record(seconds);
         }
     };
+    constexpr auto invalid_callbacks = 4;
+    constexpr auto unreceived_callbacks = 2;
+    const auto trace_path = [&](NSString* name) {
+        return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%zu.json", name, capacity]];
+    };
     const auto verify = [&](NSString* path, const host::PresentedTimesRing& retained, std::size_t count) {
         @autoreleasepool {
             const auto metrics = clock.summarize_sorted({});
             require(metrics.retained_callbacks == 0, "The summary unexpectedly supplied the extended ring");
-            require(host::write_presented_times(path.fileSystemRepresentation, retained, metrics, count + 3),
+            const auto submissions = count + invalid_callbacks + unreceived_callbacks;
+            require(host::write_presented_times(path.fileSystemRepresentation, retained, metrics, submissions),
                     "Could not write the timestamp-only trace");
             NSDictionary* json = read_trace(path);
             const auto kept = std::min(count, capacity);
             require([json[@"capacity"] unsignedLongLongValue] == capacity &&
                     [json[@"positiveCallbacks"] unsignedLongLongValue] == count &&
-                    [json[@"invalidCallbacks"] isEqual:@1] &&
+                    [json[@"invalidCallbacks"] isEqual:@(invalid_callbacks)] &&
                     [json[@"adjacentDuplicates"] isEqual:@1] && [json[@"outOfOrderCallbacks"] isEqual:@1] &&
-                    [json[@"submittedDrawables"] unsignedLongLongValue] == count + 3 &&
-                    [json[@"unreceivedCallbacksAtSnapshot"] isEqual:@2] &&
+                    [json[@"submittedDrawables"] unsignedLongLongValue] == submissions &&
+                    [json[@"unreceivedCallbacksAtSnapshot"] isEqual:@(unreceived_callbacks)] &&
                     [json[@"retainedCallbacks"] unsignedLongLongValue] == kept &&
                     [json[@"firstRetainedCallbackIndex"] unsignedLongLongValue] == count - kept &&
                     [json[@"truncated"] boolValue] == (count > capacity) &&
@@ -186,28 +210,39 @@ void long_times_only_trace(NSString* dir) {
                 require([seconds[i] doubleValue] == time_at(count - kept + i), "Lost the original callback order");
             }
             if (count == complete_count) {
-                require([seconds.lastObject doubleValue] - [seconds.firstObject doubleValue] == 20. * 60.,
-                        "The complete timestamp sequence did not cover 20 minutes");
+                require([seconds.lastObject doubleValue] - [seconds.firstObject doubleValue] == minutes * 60.,
+                        "The complete timestamp sequence did not cover the configured duration");
                 const auto before = [NSData dataWithContentsOfFile:path];
-                require(!host::write_presented_times(path.fileSystemRepresentation, retained, metrics, count + 3) &&
+                require(!host::write_presented_times(path.fileSystemRepresentation, retained, metrics, submissions) &&
                         [before isEqual:[NSData dataWithContentsOfFile:path]], "Timestamp-only trace was overwritten");
             }
         }
     };
-    require(!clock.record(0.), "Zero was accepted as a displayed timestamp");
+    for (double invalid : {0., -1., std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        require(!clock.record(invalid), "An invalid displayed timestamp was accepted");
+    }
     add(0, complete_count);
     auto inconsistent = clock.summarize_sorted({});
     ++inconsistent.valid_callbacks;
-    NSString* invalid_path = [dir stringByAppendingPathComponent:@"invalid-count.json"];
+    NSString* invalid_path = trace_path(@"invalid-count");
     require(!host::write_presented_times(invalid_path.fileSystemRepresentation, ring, inconsistent,
-                                         complete_count + 3) &&
+                                         complete_count + invalid_callbacks + unreceived_callbacks) &&
             ![NSFileManager.defaultManager fileExistsAtPath:invalid_path],
             "A mismatched callback count wrote a timestamp-only trace");
-    verify([dir stringByAppendingPathComponent:@"full-20-minutes.json"], ring, complete_count);
-    add(complete_count, over_capacity);
+    verify(trace_path(@"full"), ring, complete_count);
+    add(complete_count, capacity);
+    require(ring.count() == capacity && ring.retained().size() == capacity &&
+            ring.retained().front() == time_at(0) && ring.retained().back() == time_at(capacity - 1),
+            "Filling the ring exactly discarded a valid timestamp");
+    add(capacity, capacity + 1);
+    require(ring.count() == capacity + 1 && ring.retained().size() == capacity &&
+            ring.retained().front() == time_at(capacity) && ring.retained()[1] == time_at(1),
+            "The first wrap overwrote the wrong timestamp");
+    add(capacity + 1, over_capacity);
     const auto detached = std::move(ring);
-    require(!ring.enabled(), "The detached ring can still receive callbacks");
-    verify([dir stringByAppendingPathComponent:@"long-wrapped.json"], detached, over_capacity);
+    require(!ring.enabled() && ring.capacity() == 0, "The detached ring can still receive callbacks");
+    verify(trace_path(@"wrapped"), detached, over_capacity);
 }
 
 } // namespace
@@ -223,11 +258,13 @@ int main() {
             complete_trace([dir stringByAppendingPathComponent:@"short.json"]);
             bounded_trace([dir stringByAppendingPathComponent:@"bounded.json"]);
             drawable_trace([dir stringByAppendingPathComponent:@"drawables.json"]);
-            long_times_only_trace(dir);
+            times_only_capacity();
+            long_times_only_trace(dir, 131'072, 20);
+            long_times_only_trace(dir, host::parse_presented_times_capacity("262144"), 60);
             std::cout << "MAC_HOST_PRESENTED_TRACE_PASS capacity=32769 callbacks=65543 ordered=true"
                          " truncated=true exitOnly=true exclusiveCreate=true"
                          " timesOnlyCapacity=131072 complete20MinuteCallbacks=72001 timesOnlyWrapped=true"
-                         " timesOnlyCountChecked=true\n";
+                         " configuredCapacity=262144 complete60MinuteCallbacks=216001 timesOnlyCountChecked=true\n";
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             status = 1;

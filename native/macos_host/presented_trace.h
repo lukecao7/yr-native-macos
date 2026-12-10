@@ -2,6 +2,7 @@
 #pragma once
 
 #include "display_clock.h"
+#include <charconv>
 #include <memory>
 #include <new>
 #include <string>
@@ -12,38 +13,54 @@ namespace coastal::macos_host {
 
 inline constexpr std::size_t presentation_history_capacity = 32'769;
 inline constexpr std::size_t presented_times_capacity = 131'072;
+inline constexpr std::size_t maximum_presented_times_capacity = 524'288;
 
 inline bool presented_times_only_requested(const char* value) noexcept {
     return value && std::string_view(value) == "1";
+}
+
+inline std::size_t parse_presented_times_capacity(const char* value) noexcept {
+    if (!value || !*value) return presented_times_capacity;
+    const std::string_view text(value);
+    const auto* end = text.data() + text.size();
+    std::size_t capacity = 0;
+    const auto parsed = std::from_chars(text.data(), end, capacity);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || capacity == 0 ||
+        capacity > maximum_presented_times_capacity) return presented_times_capacity;
+    return capacity;
 }
 
 // One double per valid callback. The caller records only after DisplayClock
 // accepts the timestamp while holding the same history lock.
 class PresentedTimesRing {
 public:
-    bool enable() noexcept {
-        if (!times_) {
-            count_ = 0;
-            times_.reset(new (std::nothrow) double[presented_times_capacity]);
-        }
-        return enabled();
+    bool enable(std::size_t capacity = presented_times_capacity) noexcept {
+        if (capacity == 0 || capacity > maximum_presented_times_capacity) return false;
+        if (times_) return capacity_ == capacity;
+        times_.reset(new (std::nothrow) double[capacity]);
+        if (!times_) return false;
+        count_ = 0;
+        capacity_ = capacity;
+        return true;
     }
 
     bool enabled() const noexcept { return bool(times_); }
+    std::size_t capacity() const noexcept { return times_ ? capacity_ : 0; }
     std::uint64_t count() const noexcept { return times_ ? count_ : 0; }
 
     void record(double seconds) noexcept {
-        if (times_) times_[count_++ % presented_times_capacity] = seconds;
+        if (times_) times_[count_++ % capacity_] = seconds;
     }
 
     std::span<const double> retained() const noexcept {
         if (!times_) return {};
-        return {times_.get(), std::min<std::uint64_t>(count_, presented_times_capacity)};
+        return {times_.get(), std::min<std::uint64_t>(count_, capacity_)};
     }
 
 private:
     std::unique_ptr<double[]> times_;
     std::uint64_t count_ = 0;
+    std::size_t capacity_ = 0;
 };
 
 // Intermediate metric queries leave the request pending. A final snapshot

@@ -89,7 +89,11 @@ xcrun clang -Wno-deprecated-declarations tests/macos_host_display_period.c -fram
 
 同一文件的 `drawables` 按提交顺序记录游戏帧序号和 Metal drawable ID，以及应用请求呈现、提交命令、GPU 执行和实际呈现的时间。时刻统一使用 Mach 主机秒。窗口当前用 Metal 的即时呈现请求，实际呈现时刻由 Metal 回调提供。值为 0 表示该时刻未收到有效读数。每次提交写一行，保留最近 32,769 次提交。同一游戏帧多次提交时，可以按帧序号查到各次使用的 drawable。
 
-长时前台测试可额外设置 `COASTAL_PRESENTED_TRACE_TIMES_ONLY=1`。该模式只记录 Metal 的实际上屏时间，运行期间用 1 MiB 固定缓冲区保留最近 131,072 个有效回调，足够记录 60 Hz 下连续 20 分钟和启动、退出余量。JSON 在正常退出时一次写出，序列化临时空间随保留条数增长。输出沿用原有的计数、截断标记和回调顺序，另给出提交数 `submittedDrawables` 和截至快照仍未收到回调的提交数 `unreceivedCallbacksAtSnapshot`。默认的 `COASTAL_PRESENTED_TRACE` 继续输出上文的逐次提交明细。
+长时测试可设置 `COASTAL_PRESENTED_TRACE_TIMES_ONLY=1`，只记录 Metal 的实际呈现时间。默认保留最近 131,072 个有效回调，占用 1 MiB 的运行缓冲，可覆盖 60 Hz 下 20 分钟的观测及启动、退出余量。
+
+纯时间模式可用 `COASTAL_PRESENTED_TRACE_CAPACITY` 指定要保留的有效回调数。填写 1 到 524288 之间的十进制数字，不含空格或符号。未设置或数值无效时使用默认容量。60 Hz 下连续观测一小时可填 `262144`，缓冲占 2 MiB。每条记录占 8 字节，最大缓冲为 4 MiB。
+
+JSON 在正常退出时一次写出，生成时间戳数组和 JSON 文本还需要与保留条数成正比的临时内存。输出沿用原有计数、截断标记和回调顺序，另有提交数 `submittedDrawables` 和截至快照仍未收到回调的提交数 `unreceivedCallbacksAtSnapshot`。默认的 `COASTAL_PRESENTED_TRACE` 继续输出逐次提交明细。
 
 支持共享帧缓冲的运行时可直接向 Metal 共享内存绘制。宿主在 Metal 无法初始化时回退到 Core Graphics。退出时终端会记录显示帧数、提交帧数、帧间隔分位数和峰值内存。共享像素槽先完成 CPU 绘图，再获取显示缓冲。显示缓冲暂时不可用时，宿主保留同一帧重试，对局不会因重试多走一步。`drawableAcquire` 和 `encodeAndSubmit` 分别记录获取缓冲、编码和提交的耗时。
 
