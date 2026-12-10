@@ -137,20 +137,30 @@ std::optional<host::Percentiles> summarize_intervals(std::vector<std::chrono::na
 
 // Callbacks retain this history independently of the window and presenter.
 class PresentationHistory {
+    struct DrawableHistory {
+        std::vector<host::DrawableTraceRow> rows;
+        std::uint64_t count = 0;
+    };
+
 public:
     void record_work(std::size_t kind, host::FrameClock::time_point started) {
         const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(host::FrameClock::now()-started);
         const std::lock_guard lock(mutex_);
         work_[kind][work_count_[kind]++ % presentation_samples]=elapsed;
     }
-    void enable_drawable_trace() { drawables_.reserve(presentation_samples); }
+    void enable_drawable_trace() {
+        drawables_ = std::make_unique<DrawableHistory>();
+        drawables_->rows.reserve(presentation_samples);
+    }
+    bool enable_times_only_trace() noexcept { return trace_times_.enable(); }
 
     std::uint64_t trace_drawable(std::uint64_t commit, std::uint64_t drawable_id) {
         const std::lock_guard lock(mutex_);
-        const auto ordinal = drawable_count_++;
+        const auto ordinal = drawables_->count++;
         const auto slot = ordinal % presentation_samples;
-        if (slot == drawables_.size()) drawables_.emplace_back();
-        drawables_[slot] = {commit, drawable_id};
+        auto& rows = drawables_->rows;
+        if (slot == rows.size()) rows.emplace_back();
+        rows[slot] = {commit, drawable_id};
         return ordinal;
     }
 
@@ -170,7 +180,9 @@ public:
             }
         }
         if (!clock_.record(displayed_at)) return;
-        times_[(clock_.valid_count() - 1) % times_.size()] = {displayed_at, scene};
+        const auto index = clock_.valid_count() - 1;
+        times_[index % times_.size()] = {displayed_at, scene};
+        trace_times_.record(displayed_at);
         if (scene) ++scene_count_;
         if (commit.full_original_frame) {
             ++original_count_;
@@ -181,19 +193,25 @@ public:
         }
     }
 
-    host::MetalMetrics metrics(const std::string& trace_path) const {
+    host::MetalMetrics metrics(const std::string& trace_path, std::uint64_t submitted_frames) {
         host::MetalMetrics result;
         host::DisplayClock clock;
         std::vector<PresentedFrame> times;
         std::array<std::vector<std::chrono::nanoseconds>,2> work;
+        host::PresentedTimesRing trace_times;
         std::vector<host::DrawableTraceRow> drawables;
         std::uint64_t total_drawables = 0;
         {
             const std::lock_guard lock(mutex_);
             clock = clock_;
             if (!trace_path.empty()) {
-                drawables = drawables_;
-                total_drawables = drawable_count_;
+                // Detach the final time series without copying or holding the
+                // lock during serialization. Late callbacks still update metrics.
+                trace_times = std::move(trace_times_);
+                if (drawables_) {
+                    drawables = drawables_->rows;
+                    total_drawables = drawables_->count;
+                }
             }
             result.displayed_frames = clock.valid_count();
             result.displayed_original_frames = original_count_;
@@ -210,15 +228,22 @@ public:
         result.encode_submit=summarize_intervals(work[1]);
         // Export keeps callback order from this snapshot. Only an explicitly
         // requested exit trace needs the extra bounded copy before sorting.
-        const bool export_trace = !trace_path.empty();
-        const auto trace_ring = export_trace ? times : std::vector<PresentedFrame>{};
+        const bool export_drawables = !trace_path.empty() && !trace_times.enabled();
+        const auto trace_ring = export_drawables ? times : std::vector<PresentedFrame>{};
         // Callback delivery order can differ from the actual display order.
         std::sort(times.begin(), times.end(), [](const PresentedFrame& a, const PresentedFrame& b) {
             return a.time < b.time;
         });
         result.display_clock = clock.summarize_sorted(times);
-        if (export_trace && !host::write_presented_trace(trace_path.c_str(), trace_ring,
-                                                        result.display_clock, drawables, total_drawables)) {
+        bool trace_written = true;
+        if (trace_times.enabled()) {
+            trace_written = host::write_presented_times(trace_path.c_str(), trace_times,
+                                                        result.display_clock, submitted_frames);
+        } else if (export_drawables) {
+            trace_written = host::write_presented_trace(trace_path.c_str(), trace_ring,
+                                                        result.display_clock, drawables, total_drawables);
+        }
+        if (!trace_written) {
             NSLog(@"Could not create presentation trace. Choose a new absolute path in an existing directory.");
         }
         if (times.size() < 2) return result;
@@ -245,14 +270,16 @@ public:
 private:
     // Callers hold mutex_ while reading the retained interval and the row.
     host::DrawableTraceRow* retained_drawable(std::uint64_t ordinal) noexcept {
-        if (ordinal < drawable_count_ - drawables_.size() || ordinal >= drawable_count_) return nullptr;
-        return &drawables_[ordinal % presentation_samples];
+        const auto count = drawables_->count;
+        auto& rows = drawables_->rows;
+        if (ordinal < count - rows.size() || ordinal >= count) return nullptr;
+        return &rows[ordinal % presentation_samples];
     }
 
-    mutable std::mutex mutex_;
+    std::mutex mutex_;
     std::array<PresentedFrame, presentation_samples> times_{};
-    std::vector<host::DrawableTraceRow> drawables_;
-    std::uint64_t drawable_count_ = 0;
+    host::PresentedTimesRing trace_times_;
+    std::unique_ptr<DrawableHistory> drawables_;
     host::DisplayClock clock_;
     std::uint64_t original_count_ = 0;
     CFTimeInterval last_original_time_ = 0;
@@ -281,6 +308,7 @@ private:
     std::uint64_t _submittedFrames;
     std::uint64_t _submittedOriginalFrames;
     BOOL _finished;
+    BOOL _traceDrawables;
     std::string _presentedTracePath;
 }
 
@@ -333,8 +361,14 @@ private:
         if (capture_directory)
             _frameBursts = std::make_unique<host::PresentedFrameBursts>(capture_directory);
         if (const char* path = std::getenv("COASTAL_PRESENTED_TRACE"); path && path[0] == '/') {
-            _presentedTracePath = path;
-            _history->enable_drawable_trace();
+            if (host::presented_times_only_requested(std::getenv("COASTAL_PRESENTED_TRACE_TIMES_ONLY"))) {
+                if (_history->enable_times_only_trace()) _presentedTracePath = path;
+                else NSLog(@"Could not allocate the requested presentation timestamp buffer.");
+            } else {
+                _presentedTracePath = path;
+                _history->enable_drawable_trace();
+                _traceDrawables = YES;
+            }
         }
         return self;
     }
@@ -472,7 +506,7 @@ private:
     if (@available(macOS 10.15.4, *)) {
         const auto history = _history;
         const auto commit = frame.commit;
-        if (!_presentedTracePath.empty()) {
+        if (_traceDrawables) {
             observation = history->trace_drawable(commit.index, drawable.drawableID);
             const auto ordinal = *observation;
             [command addScheduledHandler:^(id<MTLCommandBuffer>) {
@@ -534,7 +568,7 @@ private:
 - (host::MetalMetrics)metrics {
     if (_finished && _frameBursts && !_frameBursts->export_samples())
         NSLog(@"Could not export the requested presented frame burst");
-    auto metrics = _history->metrics(host::take_exit_trace_path(_finished, _presentedTracePath));
+    auto metrics = _history->metrics(host::take_exit_trace_path(_finished, _presentedTracePath), _submittedFrames);
     metrics.submitted_frames = _submittedFrames;
     metrics.submitted_original_frames = _submittedOriginalFrames;
     return metrics;
