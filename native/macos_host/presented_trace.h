@@ -2,12 +2,49 @@
 #pragma once
 
 #include "display_clock.h"
+#include <memory>
+#include <new>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace coastal::macos_host {
 
 inline constexpr std::size_t presentation_history_capacity = 32'769;
+inline constexpr std::size_t presented_times_capacity = 131'072;
+
+inline bool presented_times_only_requested(const char* value) noexcept {
+    return value && std::string_view(value) == "1";
+}
+
+// One double per valid callback. The caller records only after DisplayClock
+// accepts the timestamp while holding the same history lock.
+class PresentedTimesRing {
+public:
+    bool enable() noexcept {
+        if (!times_) {
+            count_ = 0;
+            times_.reset(new (std::nothrow) double[presented_times_capacity]);
+        }
+        return enabled();
+    }
+
+    bool enabled() const noexcept { return bool(times_); }
+    std::uint64_t count() const noexcept { return times_ ? count_ : 0; }
+
+    void record(double seconds) noexcept {
+        if (times_) times_[count_++ % presented_times_capacity] = seconds;
+    }
+
+    std::span<const double> retained() const noexcept {
+        if (!times_) return {};
+        return {times_.get(), std::min<std::uint64_t>(count_, presented_times_capacity)};
+    }
+
+private:
+    std::unique_ptr<double[]> times_;
+    std::uint64_t count_ = 0;
+};
 
 // Intermediate metric queries leave the request pending. A final snapshot
 // consumes it once, including when exclusive file creation subsequently fails.
@@ -31,5 +68,8 @@ bool write_presented_trace(const char* new_absolute_path, std::span<const Presen
                            const DisplayClockMetrics& metrics,
                            std::span<const DrawableTraceRow> drawables = {},
                            std::uint64_t total_drawables = 0);
+
+bool write_presented_times(const char* new_absolute_path, const PresentedTimesRing& ring,
+                           const DisplayClockMetrics& metrics, std::uint64_t submitted_drawables);
 
 } // namespace coastal::macos_host
