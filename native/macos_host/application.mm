@@ -130,6 +130,11 @@ void install_app_menu(NSApplication* application) {
     NSMenu* menu = [[NSMenu alloc] init];
     NSString* name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"];
     if (!name) name = NSProcessInfo.processInfo.processName;
+    NSMenuItem* hide = [menu addItemWithTitle:[@"Hide " stringByAppendingString:name]
+                                      action:@selector(hide:) keyEquivalent:@"h"];
+    hide.target = application;
+    hide.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem* quit = [menu addItemWithTitle:[@"Quit " stringByAppendingString:name]
                                       action:@selector(terminate:) keyEquivalent:@"q"];
     quit.target = application;
