@@ -8,6 +8,8 @@
 
 在同一 Mac 签名候选版上，1,200 单位压力对局分别以四线程和八线程运行。720p 和 4K 各对齐前 1,024 个逻辑步，在每步开始、开火前和结束时核对逐单位状态摘要与场景随机状态摘要，两档分辨率均一致。摘要覆盖单位位置、生命、目标等字段。脚本核对了工作线程数、渲染尺寸和签包指纹。本次开启了额外诊断，性能仍以单独的 60 秒测试为准。[签审任务 #299](https://github.com/lukecao7/yr-native-macos/issues/299) · [两档分辨率的帧率实测 #325](https://github.com/lukecao7/yr-native-macos/pull/325)
 
+同一 RC08 源码另建了隔离诊断包。在 720p 和 4K 下，四线程与八线程各取同样七个逻辑步，每步直接逐字节比较十类状态。两种分辨率各有九类状态的 63 对文件完全相同。移动记录第一步相同，其余六步均有差异，逐字段定位到画面在相邻逻辑步间的显示插值比例。该字段随画面时钟更新，也会写入普通存档。两档的完整字节比较均未通过。诊断包和签名候选包在前 1,024 步的原有选定字段摘要均相同。
+
 本班另已合入[双端菜单 #324](https://github.com/lukecao7/yr-native-macos/pull/324)、[点击响应与设置 #326](https://github.com/lukecao7/yr-native-macos/pull/326)、[候选版本号 #327](https://github.com/lukecao7/yr-native-macos/pull/327)、[悬停帮助 #328](https://github.com/lukecao7/yr-native-macos/pull/328)和[存档往返 #329](https://github.com/lukecao7/yr-native-macos/pull/329)。总协调继续负责 4K 性能和验收材料核验，当前正式版为 R44。
 
 ### RC08 存档覆盖与重启读回
