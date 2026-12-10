@@ -103,6 +103,13 @@ python3 tests/macos_host_fixture_data.py "$fixture_dir"
   --data-dir "$fixture_dir" --skirmish-map Fixture.map --windowed --window-size 640x480
 ```
 
+要复测长时上屏记录，在启动上面的测试程序前设置以下两个变量，保持窗口在前台约 20 分钟，然后用 Command-Q 退出。输出路径应使用新文件名。可在 JSON 中核对 `retainedCallbacks`、`positiveCallbacks` 和 `truncated`，另查 `invalidCallbacks` 与 `unreceivedCallbacksAtSnapshot` 了解退出时的记录边界。
+
+```sh
+export COASTAL_PRESENTED_TRACE="$fixture_dir/long-times.json"
+export COASTAL_PRESENTED_TRACE_TIMES_ONLY=1
+```
+
 ### 无窗口回放自制测试会话
 
 `make macos-host-script-replay-test` 使用同一套自制测试数据，核对脚本文件和标准输入得到的帧序号与 PNG。回放只在 `CoastalHostFixture.app` 可用。宿主直接向测试会话传递输入，在指定帧写出光栅图，整个过程无需打开窗口或移动桌面指针。保留上文生成的 `fixture_dir`，为每次回放指定一个尚未创建的输出子目录。
