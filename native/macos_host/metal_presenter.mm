@@ -152,7 +152,7 @@ public:
         drawables_ = std::make_unique<DrawableHistory>();
         drawables_->rows.reserve(presentation_samples);
     }
-    bool enable_times_only_trace() noexcept { return trace_times_.enable(); }
+    bool enable_times_only_trace(std::size_t capacity) noexcept { return trace_times_.enable(capacity); }
 
     std::uint64_t trace_drawable(std::uint64_t commit, std::uint64_t drawable_id) {
         const std::lock_guard lock(mutex_);
@@ -362,7 +362,9 @@ private:
             _frameBursts = std::make_unique<host::PresentedFrameBursts>(capture_directory);
         if (const char* path = std::getenv("COASTAL_PRESENTED_TRACE"); path && path[0] == '/') {
             if (host::presented_times_only_requested(std::getenv("COASTAL_PRESENTED_TRACE_TIMES_ONLY"))) {
-                if (_history->enable_times_only_trace()) _presentedTracePath = path;
+                const auto capacity = host::parse_presented_times_capacity(
+                    std::getenv("COASTAL_PRESENTED_TRACE_CAPACITY"));
+                if (_history->enable_times_only_trace(capacity)) _presentedTracePath = path;
                 else NSLog(@"Could not allocate the requested presentation timestamp buffer.");
             } else {
                 _presentedTracePath = path;

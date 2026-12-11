@@ -94,7 +94,7 @@ bool write_presented_times(const char* path, const PresentedTimesRing& ring,
 
     @autoreleasepool {
         const auto times = ring.retained();
-        NSMutableDictionary* report = presented_report(presented_times_capacity, times.size(), metrics,
+        NSMutableDictionary* report = presented_report(ring.capacity(), times.size(), metrics,
                                                        [&](std::size_t index) { return times[index]; });
         report[@"submittedDrawables"] = @(submitted_drawables);
         report[@"unreceivedCallbacksAtSnapshot"] = @(submitted_drawables - total);
