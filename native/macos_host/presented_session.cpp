@@ -65,7 +65,7 @@ public:
     PresentedSession(std::unique_ptr<host::Session> session, ProducerPacing pacing):session_(std::move(session)), pacing_(pacing),
         viewport_(packed_viewport(session_->viewport())),
         interval_(session_->frame_interval()),terrain_(session_->terrain_for_metal()),
-        fills_window_(session_->fills_window()),
+        fills_window_(session_->fills_window()),snapshot_files_(session_->supports_snapshot_files()),
         software_cursor_(session_->has_software_cursor()),
         control_secondary_click_(session_->maps_control_left_to_secondary_click()){}
     ~PresentedSession()override{
@@ -122,6 +122,15 @@ public:
     void set_snapshot_result_handler(SnapshotResultHandler handler) noexcept override {
         enqueue([handler = std::move(handler)](host::Session& session) mutable {
             session.set_snapshot_result_handler(std::move(handler));
+        });
+    }
+    bool supports_snapshot_files() const noexcept override { return snapshot_files_; }
+    void set_snapshot_picker_open(bool open) noexcept override {
+        enqueue([open](host::Session& session) { session.set_snapshot_picker_open(open); });
+    }
+    void request_snapshot(SnapshotOperation operation, std::filesystem::path path) noexcept override {
+        enqueue([operation, path = std::move(path)](host::Session& session) mutable {
+            session.request_snapshot(operation, std::move(path));
         });
     }
     std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_for_metal()override{
@@ -293,6 +302,7 @@ private:
     host::FrameClock::duration interval_;
     const std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_;
     const bool fills_window_;
+    const bool snapshot_files_;
     std::atomic<bool> software_cursor_;
     std::atomic<bool> control_secondary_click_;
     std::atomic<bool> reset_clock_{false};

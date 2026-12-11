@@ -4,8 +4,9 @@
 #include "frame_loop.h"
 #include "launch_options.h"
 
-#include <memory>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -80,6 +81,7 @@ struct KeyEvent {
     std::string_view characters_ignoring_modifiers;
 };
 
+enum class SnapshotOperation { Save, Load };
 enum class SnapshotResult { Saved, SaveFailed, Loaded, LoadFailed };
 
 class Session {
@@ -133,6 +135,11 @@ public:
     // Reports the completed save or load on the input owner. A worker session
     // installs the handler in input order; the callback must not wait for AppKit.
     virtual void set_snapshot_result_handler(SnapshotResultHandler) noexcept {}
+    // A session that supports explicit snapshot files can suspend simulation
+    // for a system file picker and process its chosen path in game input order.
+    virtual bool supports_snapshot_files() const noexcept { return false; }
+    virtual void set_snapshot_picker_open(bool) noexcept {}
+    virtual void request_snapshot(SnapshotOperation, std::filesystem::path) noexcept {}
     virtual void pointer_event(PointerEvent event) noexcept = 0;
     virtual void scroll_event(ScrollEvent) noexcept {}
     virtual void key_event(KeyEvent) noexcept {}

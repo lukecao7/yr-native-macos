@@ -60,8 +60,8 @@ public:
         : world_(std::move(world)), navigator_(options.threads, options.strict_audit),
           raster_budget_(options.viewport ? Viewport{options.viewport->width, options.viewport->height}
                                           : maximum_live_raster),
-          save_path_((options.save_directory.empty() ? options.data_directory : options.save_directory)
-                     / "CoastalHost.snapshot"),
+          quick_save_path_((options.save_directory.empty() ? options.data_directory : options.save_directory)
+                           / "CoastalHost.snapshot"),
           threads_(options.threads), audit_(options.strict_audit), stress_(options.stress),
           adaptive_(options.adaptive_ai), cycle_views_(options.cycle_views) {
         if (stress_) {
@@ -145,16 +145,18 @@ public:
 
     std::optional<Frame> advance_frame_into(std::span<std::uint8_t> rgba) override {
         if (rgba.size() != frame_size()) return std::nullopt;
-        if (cycle_views_ && metal_scene_ready_) view_3d_ = world_.step >= 150 && world_.step < 930;
-        if (stress_) {
-            drive_stress(world_);
-        } else {
-            ai::drive_opponents(world_, player, adaptive_, audit_ ? &std::cout : nullptr);
+        if (!snapshot_picker_open_) {
+            if (cycle_views_ && metal_scene_ready_) view_3d_ = world_.step >= 150 && world_.step < 930;
+            if (stress_) {
+                drive_stress(world_);
+            } else {
+                ai::drive_opponents(world_, player, adaptive_, audit_ ? &std::cout : nullptr);
+            }
+            const auto started = FrameClock::now();
+            world_.tick(navigator_);
+            if (stress_ && audit_) sample_workload(started);
+            advance_camera();
         }
-        const auto started = FrameClock::now();
-        world_.tick(navigator_);
-        if (stress_ && audit_) sample_workload(started);
-        advance_camera();
 
         ViewOverlay overlay;
         overlay.drag = drag_ && is_drag(*drag_) ? drag_ : std::nullopt;
@@ -199,6 +201,16 @@ public:
         snapshot_result_handler_ = std::move(handler);
     }
 
+    bool supports_snapshot_files() const noexcept override { return !stress_; }
+
+    void set_snapshot_picker_open(bool open) noexcept override {
+        if (!stress_) snapshot_picker_open_ = open;
+    }
+
+    void request_snapshot(SnapshotOperation operation, std::filesystem::path path) noexcept override {
+        if (!stress_) report_snapshot_result(operation, path);
+    }
+
     void key_event(KeyEvent event) noexcept override {
         try {
             if (event.phase != KeyEvent::Phase::Down) return;
@@ -212,7 +224,8 @@ public:
             }
             if (pan_key(event.key_code) || event.repeat || stress_) return;
             if (event.key_code == 96 || event.key_code == 101) {
-                report_snapshot_result(event.key_code == 96);
+                const auto operation = event.key_code == 96 ? SnapshotOperation::Save : SnapshotOperation::Load;
+                report_snapshot_result(operation, quick_save_path_);
             } else if (event.characters_ignoring_modifiers.size() == 1) {
                 handle_character(event.characters_ignoring_modifiers.front(), event.modifiers);
             }
@@ -557,24 +570,29 @@ private:
         world_.apply(command);
     }
 
-    void report_snapshot_result(bool save) {
+    void report_snapshot_result(SnapshotOperation operation, const std::filesystem::path& path) noexcept {
+        const bool save = operation == SnapshotOperation::Save;
         auto result = save ? SnapshotResult::SaveFailed : SnapshotResult::LoadFailed;
         try {
-            result = save_or_load(save);
+            result = save_or_load(save, path);
+        } catch (const std::exception& error) {
+            std::cerr << (save ? "CoastalHost save: " : "CoastalHost load: ") << error.what() << '\n';
+        }
+        try {
+            if (snapshot_result_handler_) snapshot_result_handler_(result);
         } catch (const std::exception& error) {
             std::cerr << "CoastalHost input: " << error.what() << '\n';
         }
-        if (snapshot_result_handler_) snapshot_result_handler_(result);
     }
 
-    SnapshotResult save_or_load(bool save) {
+    SnapshotResult save_or_load(bool save, const std::filesystem::path& path) {
         std::string error;
         if (save) {
-            if (save_world(save_path_, world_, error)) return SnapshotResult::Saved;
+            if (save_world(path, world_, error)) return SnapshotResult::Saved;
             std::cerr << "CoastalHost save: " << error << '\n';
             return SnapshotResult::SaveFailed;
         }
-        auto loaded = load_world(save_path_, error);
+        auto loaded = load_world(path, error);
         if (!loaded) {
             std::cerr << "CoastalHost load: " << error << '\n';
             return SnapshotResult::LoadFailed;
@@ -601,8 +619,9 @@ private:
     int width_ = initial_raster.width;
     int height_ = initial_raster.height;
     const Viewport raster_budget_;
-    std::filesystem::path save_path_;
+    const std::filesystem::path quick_save_path_;
     SnapshotResultHandler snapshot_result_handler_;
+    bool snapshot_picker_open_ = false;
     unsigned threads_;
     bool audit_;
     bool stress_;
