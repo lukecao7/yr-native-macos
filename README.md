@@ -134,6 +134,15 @@ python3 -B tests/macos_host_input_probe.py verify "$probe_parent/sample"
 
 `enqueueToPresentationMs` 的两个值分别从入队返回和开始计时，到首次有效呈现换色帧为止。结果只覆盖本夹具的一次应用内合成输入，系统键盘路径和玩家端到端延迟需要各自测量。诊断默认关闭，由 `run` 只对这次夹具进程开启，无需辅助功能权限。
 
+可选的 `--hide-and-restore` 让夹具用 AppKit 隐藏并恢复原窗口，回读隐藏和恢复通知，并在隐藏状态下采样至少 150 毫秒。运行脚本收到恢复通知后，检查刚启动的夹具进程是否已回到前台，必要时向 AppKit 请求激活同一个进程。原窗口在同一显示器恢复焦点并在采样点稳定至少 800 毫秒后，夹具还需收到一帧恢复后新提交的原色画面的实际 Metal 呈现记录，才投递空格。
+
+```sh
+python3 -B tests/macos_host_input_probe.py run "$probe_parent/restored" --hide-and-restore
+python3 -B tests/macos_host_input_probe.py verify "$probe_parent/restored" --hide-and-restore
+```
+
+离线校验用源帧号核对颜色，用 Metal 提交序号核对呈现记录。原始日志保留 AppKit 状态采样，校验报告给出恢复后的基线和首次换色呈现。焦点与可见性结论限于已记录的采样点。输入耗时沿用上文的应用内入队口径，隐藏与恢复发生在计时开始前。
+
 ### 无窗口回放自制测试会话
 
 `make macos-host-script-replay-test` 使用同一套自制测试数据，核对脚本文件和标准输入得到的帧序号与 PNG。回放只在 `CoastalHostFixture.app` 可用。宿主直接向测试会话传递输入，在指定帧写出光栅图，整个过程无需打开窗口或移动桌面指针。保留上文生成的 `fixture_dir`，为每次回放指定一个尚未创建的输出子目录。

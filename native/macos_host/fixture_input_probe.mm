@@ -23,6 +23,44 @@ unsigned long modifier_flags(NSEvent* event) {
 thread_local double dispatched_stamp;
 thread_local long long dispatched_tag;
 
+constexpr double stable_seconds = 0.8;
+constexpr double hidden_seconds = 0.15;
+
+enum class Transition { BeforeHide, Hiding, Restoring };
+
+struct WindowSample {
+    double time;
+    NSInteger number;
+    unsigned display;
+    NSRect frame;
+    pid_t pid, frontmost;
+    bool hidden, ordered, active, key, first, suspended, modal, visible;
+
+    bool focused() const { return active && key && first && !suspended && !modal && visible; }
+    bool foreground() const { return focused() && !hidden && ordered && frontmost == pid; }
+    bool fully_hidden() const { return hidden && !ordered && !active && !key && !visible && frontmost != pid; }
+};
+
+WindowSample sample_window(NSWindow* window, CoastalInputView* view, bool restore_probe) {
+    const auto frontmost = restore_probe ? NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier : 0;
+    return {CACurrentMediaTime(), window.windowNumber,
+            [window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue], window.frame,
+            restore_probe ? NSProcessInfo.processInfo.processIdentifier : 0, frontmost,
+            restore_probe && NSApp.isHidden, restore_probe && window.isVisible,
+            bool(NSApp.isActive), NSApp.keyWindow == window,
+            window.firstResponder == view, bool([view gameInputSuspended]), NSApp.modalWindow != nil,
+            bool(window.occlusionState & NSWindowOcclusionStateVisible)};
+}
+
+void record_restore_state(const char* stage, const WindowSample& sample) {
+    std::fprintf(stdout, "FIXTURE_RESTORE_STATE %s %.9f %d %ld %u %.3f %.3f %.3f %.3f %d %d %d %d %d %d %d %d %d\n",
+                 stage, sample.time, sample.pid, static_cast<long>(sample.number), sample.display,
+                 NSMinX(sample.frame), NSMinY(sample.frame), NSWidth(sample.frame), NSHeight(sample.frame),
+                 sample.hidden, sample.ordered, sample.active, sample.key, sample.first, sample.suspended,
+                 sample.modal, sample.visible, sample.frontmost);
+    std::fflush(stdout);
+}
+
 }  // namespace
 
 namespace coastal::macos_host::fixture_input {
@@ -80,12 +118,29 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
     NSRect _frame;
     NSInteger _number;
     unsigned _display, _focus;
+    CoastalFixturePresentedDrawable _presentedDrawable;
+    bool _hideAndRestore, _didHide, _didUnhide;
+    Transition _transition;
+    double _hiddenSince, _restoredSince;
 }
 
-- (instancetype)initWithWindow:(NSWindow*)window view:(CoastalInputView*)view {
+- (instancetype)initWithWindow:(NSWindow*)window
+                          view:(CoastalInputView*)view
+             presentedDrawable:(CoastalFixturePresentedDrawable)presentedDrawable {
     if (!(self = [super init])) return nil;
     _window = window;
     _view = view;
+    const auto* restore = std::getenv("COASTAL_FIXTURE_HIDE_AND_RESTORE");
+    _hideAndRestore = restore && std::string_view(restore) == "1";
+    if (_hideAndRestore) {
+        _presentedDrawable = [presentedDrawable copy];
+        _transition = Transition::BeforeHide;
+        auto* center = NSNotificationCenter.defaultCenter;
+        [center addObserver:self selector:@selector(observeVisibility:)
+                       name:NSApplicationDidHideNotification object:NSApp];
+        [center addObserver:self selector:@selector(observeVisibility:)
+                       name:NSApplicationDidUnhideNotification object:NSApp];
+    }
     __weak CoastalFixtureInputProbe* weak = self;
     _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
         handler:^NSEvent*(NSEvent* event) {
@@ -105,6 +160,14 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
     _timer = nil;
     if (_monitor) [NSEvent removeMonitor:_monitor];
     _monitor = nil;
+    if (_hideAndRestore) [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)observeVisibility:(NSNotification*)notification {
+    const bool hidden = [notification.name isEqualToString:NSApplicationDidHideNotification];
+    if (hidden) _didHide = true;
+    else _didUnhide = true;
+    record_restore_state(hidden ? "did-hide" : "did-unhide", sample_window(_window, _view, true));
 }
 
 - (void)observeKey:(NSEvent*)event {
@@ -124,48 +187,98 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
                  static_cast<long>(event.windowNumber), modifier_flags(event));
 }
 
+- (void)failWindowChange {
+    coastal::macos_host::fixture_input::record_stage("window-changed");
+    [self stop];
+    [NSApp terminate:nil];
+}
+
+- (void)pollTransition:(const WindowSample&)sample {
+    if (sample.number != _number || !NSEqualRects(sample.frame, _frame) ||
+        (sample.display && sample.display != _display)) {
+        [self failWindowChange];
+        return;
+    }
+    if (_transition == Transition::Hiding) {
+        if (_didHide && sample.fully_hidden() && !_didUnhide) {
+            if (!_hiddenSince) _hiddenSince = sample.time;
+            if (sample.time - _hiddenSince >= hidden_seconds) {
+                _transition = Transition::Restoring;
+                record_restore_state("restore-request", sample);
+                [NSApp unhide:self];
+            }
+        } else if (_hiddenSince || _didUnhide) {
+            [self failWindowChange];
+        }
+        return;
+    }
+    if (!_didUnhide || sample.display != _display || !sample.foreground()) {
+        if (_restoredSince) [self failWindowChange];
+        return;
+    }
+    if (!_restoredSince) {
+        _restoredSince = _stableSince = sample.time;
+        record_restore_state("restored", sample);
+        return;
+    }
+    if (sample.time - _restoredSince < stable_seconds || sample.time < 32.0) return;
+    const auto baseline = _presentedDrawable(_restoredSince);
+    if (!baseline) return;
+    const double observed_at = CACurrentMediaTime();
+    const auto& row = baseline->row;
+    std::fprintf(stdout, "FIXTURE_RESTORE_BASELINE %.9f %llu %llu %llu %.9f %.9f\n",
+                 observed_at, static_cast<unsigned long long>(baseline->submission),
+                 static_cast<unsigned long long>(row.commit), static_cast<unsigned long long>(row.drawable_id),
+                 row.presented_at, row.presented_callback);
+    std::fflush(stdout);
+    [self enqueueSpace];
+}
+
 - (void)pollWindow {
-    NSWindow* window = _window;
-    const auto now = CACurrentMediaTime();
-    const auto number = window.windowNumber;
-    const auto display = [window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-    const auto frame = window.frame;
-    const bool active = NSApp.isActive;
-    const bool key = NSApp.keyWindow == window;
-    const bool first = window.firstResponder == _view;
-    const bool suspended = [_view gameInputSuspended];
-    const bool modal = NSApp.modalWindow != nil;
-    const bool visible = window.occlusionState & NSWindowOcclusionStateVisible;
-    const unsigned focus = 1 + active + (key << 1) + (first << 2) + (suspended << 3) +
-        (modal << 4) + (visible << 5);
+    const auto sample = sample_window(_window, _view, _hideAndRestore);
+    const unsigned focus = 1 + sample.active + (sample.key << 1) + (sample.first << 2) +
+        (sample.suspended << 3) + (sample.modal << 4) + (sample.visible << 5);
     if (focus != _focus) {
         std::fprintf(stdout, "FIXTURE_SPACE_FOCUS %.9f %ld %d %d %d %d %d %d\n",
-                     now, static_cast<long>(number), active, key, first, suspended, modal, visible);
+                     sample.time, static_cast<long>(sample.number), sample.active, sample.key, sample.first,
+                     sample.suspended, sample.modal, sample.visible);
         std::fflush(stdout);
         _focus = focus;
     }
-    const bool ready = window && active && key && first && !suspended && !modal && visible && number > 0 && display;
-    const bool same_window = number == _number && display == _display && NSEqualRects(frame, _frame);
+    const bool ready = sample.number > 0 && sample.display &&
+        (_hideAndRestore ? sample.foreground() : sample.focused());
+    const bool same_window = sample.number == _number && sample.display == _display && NSEqualRects(sample.frame, _frame);
+    if (_hideAndRestore && _transition != Transition::BeforeHide) record_restore_state("poll", sample);
     if (_enqueuedAt) {
         if (!ready || !same_window) {
-            coastal::macos_host::fixture_input::record_stage("window-changed");
-        } else if (now - _enqueuedAt >= 1.1) {
-            std::fprintf(stdout, "FIXTURE_LOCAL_CONTROL_EXIT %.9f\n", now);
-        } else {
-            return;
+            [self failWindowChange];
+        } else if (sample.time - _enqueuedAt >= 1.1) {
+            std::fprintf(stdout, "FIXTURE_LOCAL_CONTROL_EXIT %.9f\n", sample.time);
+            [self stop];
+            [NSApp terminate:nil];
         }
-        [self stop];
-        [NSApp terminate:nil];
+        return;
+    }
+    if (_hideAndRestore && _transition != Transition::BeforeHide) {
+        [self pollTransition:sample];
         return;
     }
     if (!ready || !same_window || !_stableSince) {
-        _stableSince = ready ? now : 0;
-        _number = number;
-        _display = display;
-        _frame = frame;
+        _stableSince = ready ? sample.time : 0;
+        _number = sample.number;
+        _display = sample.display;
+        _frame = sample.frame;
         return;
     }
-    if (now - _stableSince >= 0.8 && now >= 32.0) [self enqueueSpace];
+    if (sample.time - _stableSince >= stable_seconds && sample.time >= 32.0) {
+        if (_hideAndRestore) {
+            _transition = Transition::Hiding;
+            record_restore_state("hide-request", sample);
+            [NSApp hide:self];
+        } else {
+            [self enqueueSpace];
+        }
+    }
 }
 
 - (void)enqueueSpace {
