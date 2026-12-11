@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "input_view.h"
+#ifdef COASTAL_FIXTURE_REPLAY
+#include "fixture_input_probe.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -517,6 +520,10 @@ NSPoint quartz_point(NSPoint point) noexcept {
         [event.characters dataUsingEncoding:NSUTF8StringEncoding];
     NSData* ignoringModifiers __attribute__((objc_precise_lifetime)) =
         [event.charactersIgnoringModifiers dataUsingEncoding:NSUTF8StringEncoding];
+#ifdef COASTAL_FIXTURE_REPLAY
+    const host::fixture_input::KeyDispatch probe(event, self,
+        phase == host::KeyEvent::Phase::Down);
+#endif
     _session->key_event({
         phase, event.keyCode, event.modifierFlags, event.isARepeat != NO,
         utf8_view(characters), utf8_view(ignoringModifiers),

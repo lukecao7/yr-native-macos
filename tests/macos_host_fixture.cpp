@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "macos_host/fixture_input_probe.h"
 #include "macos_host/mix_archive.h"
 #include "macos_host/session.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -159,7 +161,10 @@ public:
 
     void key_event(KeyEvent event) noexcept override {
         if (event.phase != KeyEvent::Phase::Down || event.repeat) return;
-        if (event.characters_ignoring_modifiers == " ") alternate_ = !alternate_;
+        if (event.characters_ignoring_modifiers == " ") {
+            alternate_ = !alternate_;
+            if (trace_input_) fixture_input::record_color_key(++color_generation_, event.key_code);
+        }
         if (event.characters_ignoring_modifiers == "\x1b") cancel_selection();
     }
 
@@ -175,6 +180,15 @@ private:
         paint_rect(pixels, origin_.x, origin_.y, origin_.x + marker_size_, origin_.y + marker_size_,
                    alternate_ ? alternate_marker : marker_);
         if (selection_) paint_outline(pixels, *selection_);
+        if (trace_input_) {
+            const auto x = origin_.x + marker_size_ / 2;
+            const auto y = origin_.y + marker_size_ / 2;
+            const auto* rgba = pixels.data() + (std::size_t(y) * width + x) * sizeof(Pixel);
+            std::fprintf(stdout, "FIXTURE_COLOR_FRAME %llu %llu %d %d %u %u %u %u\n",
+                         static_cast<unsigned long long>(index_),
+                         static_cast<unsigned long long>(color_generation_), x, y,
+                         unsigned(rgba[0]), unsigned(rgba[1]), unsigned(rgba[2]), unsigned(rgba[3]));
+        }
         return Frame{{index_++, 1, false}, pixels};
     }
 
@@ -205,6 +219,8 @@ private:
     Pixel marker_;
     std::array<std::shared_ptr<std::vector<std::uint8_t>>, 2> surfaces_{};
     std::uint64_t index_ = 0;
+    const bool trace_input_ = fixture_input::enabled();
+    std::uint64_t color_generation_ = 0;
     bool pinned_ = false;
     bool alternate_ = false;
     int marker_size_ = initial_marker_size;
