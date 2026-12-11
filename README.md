@@ -141,7 +141,7 @@ python3 -B tests/macos_host_input_probe.py run "$probe_parent/restored" --hide-a
 python3 -B tests/macos_host_input_probe.py verify "$probe_parent/restored" --hide-and-restore
 ```
 
-离线校验用源帧号核对颜色，用 Metal 提交序号核对呈现记录。原始日志保留 AppKit 状态采样，校验报告给出恢复后的基线和首次换色呈现。焦点与可见性结论限于已记录的采样点。输入耗时沿用上文的应用内入队口径，隐藏与恢复发生在计时开始前。
+离线校验用源帧号核对颜色，用 Metal 提交序号核对呈现记录。若同一前台窗口和显示器在恢复过程中短暂出现不可见或输入暂停，夹具从下一次满足全部条件的采样点重新计满 800 毫秒。原始日志保留每次重新计时及其 AppKit 状态，校验报告给出最终恢复基线和首次换色呈现。焦点与可见性结论限于已记录的采样点。输入耗时沿用上文的应用内入队口径，隐藏与恢复发生在计时开始前。
 
 ### 对照同一自制窗口的 Metal 显示缓冲上限
 
