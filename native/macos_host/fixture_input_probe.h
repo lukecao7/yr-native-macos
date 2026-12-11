@@ -21,7 +21,7 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept;
 
 namespace coastal::macos_host::fixture_input {
 
-void record_launch();
+void record_stage(const char* name);
 
 // The fixture runs its session callback synchronously from the input view.
 // Carry diagnostic metadata only for the lifetime of that callback.

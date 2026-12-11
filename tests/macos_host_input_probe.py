@@ -12,12 +12,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
 NS_PER_SECOND = 1_000_000_000
 COLORS = ((207, 233, 102, 255), (255, 136, 94, 255))
 RAW_FILES = ("host.log", "presented.json")
+STARTUP_STAGES = ("main-entry", "opening-generated-session", "creating-appkit", "appkit-created",
+                  "before-event-loop", "startup-active", "window-delegate-installed", "space-queued",
+                  "event-loop-returned")
 
 
 def require(condition, message):
@@ -30,7 +34,7 @@ def host_ns(value):
     return int(value.replace(".", ""))
 
 
-def read_route(rows, one, recorded_pid):
+def read_route(rows, one, process):
     (created, begin, enqueued, stable, window, display, x, y, width, height,
      marker, queued_stamp, queued_type, queued_window, queued_key, queued_repeat,
      queued_flags, queued_space, queued_unmodified) = one("FIXTURE_LOCAL_CONTROL_QUEUE_V3").split()
@@ -43,11 +47,25 @@ def read_route(rows, one, recorded_pid):
     exit_at = one("FIXTURE_LOCAL_CONTROL_EXIT")
     stages = [row.split() for row in rows("FIXTURE_CONTROL_STAGE")]
     (_, launched, launch_pid), = [row for row in stages if row[0] == "main-entry"]
+    recorded_pid = process["pid"]
     require(int(launch_pid) == recorded_pid, "Host launch PID disagrees with the process receipt")
     require(not any(row[0] in ("window-changed", "self-deadline") for row in stages),
             "Fixture window changed or startup timed out")
     launched, stable, created, begin, enqueued, monitor, view, dispatch, exit_at = map(
         host_ns, (launched, stable, created, begin, enqueued, monitor, view, dispatch, exit_at))
+    # Older receipts carry only main-entry and did not run a separate activator.
+    if len(stages) != 1 or "activationReturncode" in process:
+        action, activation_pid = one("FIXTURE_ACTIVATION").split()
+        require(process.get("activationReturncode") == 0 and action in ("already-active", "requested")
+                and int(activation_pid) == recorded_pid and not rows("FIXTURE_ACTIVATION_FAILED"),
+                "Fixture activation disagrees with the process receipt")
+        require(tuple(row[0] for row in stages) == STARTUP_STAGES
+                and all(len(row) == 3 and int(row[2]) == recorded_pid for row in stages),
+                "Startup stages did not complete for the measured process")
+        stage_times = [host_ns(row[1]) for row in stages]
+        require(stage_times == sorted(stage_times) and stage_times[6] <= stable
+                and enqueued <= stage_times[7] <= monitor and stage_times[8] >= exit_at,
+                "Startup stage times disagree with the window and input route")
     marker = int(marker) * 1000
     require(0 < marker < launched <= stable <= created - 800_000_000
             and 30 * NS_PER_SECOND < created - marker < 32 * NS_PER_SECOND
@@ -96,7 +114,7 @@ def verify(output):
         require(len(values) == 1, f"Expected one {prefix}, found {len(values)}")
         return values[0]
 
-    window, display, marker, begin, enqueued, dispatch, exit_at, geometry = read_route(rows, one, recorded_pid)
+    window, display, marker, begin, enqueued, dispatch, exit_at, geometry = read_route(rows, one, process)
     frames = [tuple(map(int, row.split())) for row in rows("FIXTURE_COLOR_FRAME")]
     color_key_line = next(index for index, line in enumerate(log) if line.startswith("FIXTURE_COLOR_KEY "))
     frame_lines = [index for index, line in enumerate(log) if line.startswith("FIXTURE_COLOR_FRAME ")]
@@ -178,23 +196,34 @@ def run(output):
     env = {name: os.environ[name] for name in ("PATH", "LANG", "LC_CTYPE", "USER", "LOGNAME") if name in os.environ}
     env.update(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(temp),
                COASTAL_FIXTURE_LOCAL_SPACE_CONTROL="1", COASTAL_PRESENTED_TRACE=str(output / "presented.json"))
-    fixture = ROOT / "build/CoastalHostFixture.app/Contents/MacOS/CoastalMacHost"
+    fixture = (ROOT / "build/CoastalHostFixture.app/Contents/MacOS/CoastalMacHost").resolve(strict=True)
+    activator = ROOT / "build/macos_host/activate_input_fixture"
     command = [fixture, "--data-dir", data, "--skirmish-map", "Fixture.map", "--windowed", "--window-size", "640x480"]
-    with (output / "host.log").open("xb") as log:
-        with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+    with (output / "host.log").open("xb", buffering=0) as log:
+        with subprocess.Popen(command, cwd=output, env=env, stdout=log, stderr=subprocess.STDOUT,
+                              start_new_session=True) as process:
+            deadline = time.monotonic() + 15
+            activation_returncode = None
             timed_out = False
             try:
-                process.wait(timeout=15)
+                try:
+                    activation = subprocess.run([activator, str(process.pid), fixture], stdout=log,
+                                                stderr=subprocess.STDOUT, timeout=6)
+                    activation_returncode = activation.returncode
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    log.write(f"FIXTURE_ACTIVATION_FAILED {process.pid} {error}\n".encode())
+                process.wait(timeout=max(0, deadline - time.monotonic()))
             except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 timed_out = True
                 process.kill()
                 process.wait()
-            status = {"pid": process.pid, "returncode": process.returncode, "timedOut": timed_out}
-    if status["returncode"] == 0 and not timed_out:
-        evidence = {name: (output / name).read_bytes() for name in RAW_FILES if (output / name).is_file()}
-        status["rawSHA256"] = {name: hashlib.sha256(data).hexdigest() for name, data in evidence.items() if data}
+            status = {"pid": process.pid, "returncode": process.returncode, "timedOut": timed_out,
+                      "activationReturncode": activation_returncode}
+    evidence = {name: (output / name).read_bytes() for name in RAW_FILES if (output / name).is_file()}
+    status["rawSHA256"] = {name: hashlib.sha256(data).hexdigest() for name, data in evidence.items() if data}
     (output / "process.json").write_text(json.dumps(status) + "\n")
-    require(set(status.get("rawSHA256", ())) == set(RAW_FILES),
+    require(activation_returncode == 0 and status["returncode"] == 0 and not timed_out
+            and set(status["rawSHA256"]) == set(RAW_FILES),
             f"Fixture failed or left incomplete evidence. See {output / 'host.log'}")
 
 

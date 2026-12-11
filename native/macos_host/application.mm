@@ -1083,7 +1083,8 @@ int main(int argc, char** argv) {
     @autoreleasepool {
         try {
 #ifdef COASTAL_FIXTURE_REPLAY
-            if (host::fixture_input::enabled()) host::fixture_input::record_launch();
+            const bool fixtureProbe = host::fixture_input::enabled();
+            if (fixtureProbe) host::fixture_input::record_stage("main-entry");
 #endif
             std::vector<std::string_view> arguments(argv + 1, argv + argc);
             std::string error;
@@ -1105,7 +1106,7 @@ int main(int argc, char** argv) {
             }
 
 #ifdef COASTAL_FIXTURE_REPLAY
-            if (host::fixture_input::enabled() &&
+            if (fixtureProbe &&
                 (options->data_directory.empty() || options->fullscreen != false ||
                  options->stress || !options->script_file.empty())) {
                 return startup_error("The fixture input probe requires --data-dir and --windowed.");
@@ -1129,11 +1130,20 @@ int main(int argc, char** argv) {
 
             std::unique_ptr<host::Session> session;
             if (!options->data_directory.empty() || options->stress) {
+#ifdef COASTAL_FIXTURE_REPLAY
+                if (fixtureProbe) host::fixture_input::record_stage("opening-generated-session");
+#endif
                 session = open_launch_session(*options, error);
                 if (!session) return startup_error(error);
             }
 
+#ifdef COASTAL_FIXTURE_REPLAY
+            if (fixtureProbe) host::fixture_input::record_stage("creating-appkit");
+#endif
             NSApplication* application = [NSApplication sharedApplication];
+#ifdef COASTAL_FIXTURE_REPLAY
+            if (fixtureProbe) host::fixture_input::record_stage("appkit-created");
+#endif
             [application setActivationPolicy:NSApplicationActivationPolicyRegular];
             install_app_menu(application);
             CoastalAppDelegate* delegate = nil;
@@ -1142,6 +1152,9 @@ int main(int argc, char** argv) {
             bool triedSavedDirectory = false;
             bool retrySelection = false;
             const auto attemptStartup = [&]() {
+#ifdef COASTAL_FIXTURE_REPLAY
+                if (fixtureProbe) host::fixture_input::record_stage("startup-active");
+#endif
                 try {
                     if (!session && !triedSavedDirectory) {
                         triedSavedDirectory = true;
@@ -1190,6 +1203,9 @@ int main(int argc, char** argv) {
                                 beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                 reason:@"CoastalHost display benchmark"];
                         }
+#ifdef COASTAL_FIXTURE_REPLAY
+                        if (fixtureProbe) host::fixture_input::record_stage("window-delegate-installed");
+#endif
                         [delegate start];
                         return true;
                     }
@@ -1205,27 +1221,42 @@ int main(int argc, char** argv) {
             application.delegate = startup;
             [startup scheduleAttempt:0];
 #ifdef COASTAL_FIXTURE_REPLAY
-            if (host::fixture_input::enabled()) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-                    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateIgnoringOtherApps];
-#pragma clang diagnostic pop
-                });
+            NSTimer* fixtureTimer = nil;
+            __block bool fixtureDeadline = false;
+            if (fixtureProbe) {
+                constexpr double deadlineSeconds = 12.0;
+                const auto elapsed = std::chrono::duration<double>(host::FrameClock::now() - launchedAt).count();
+                fixtureTimer = [NSTimer timerWithTimeInterval:std::max(0.001, deadlineSeconds - elapsed)
+                    repeats:NO block:^(NSTimer*) {
+                        fixtureDeadline = true;
+                        host::fixture_input::record_stage("self-deadline");
+                        [application terminate:nil];
+                    }];
+                [NSRunLoop.mainRunLoop addTimer:fixtureTimer forMode:NSRunLoopCommonModes];
+                host::fixture_input::record_stage("before-event-loop");
             }
 #endif
             std::optional<host::MetalMetrics> metal;
             @try {
                 [application run];
+#ifdef COASTAL_FIXTURE_REPLAY
+                if (fixtureProbe) host::fixture_input::record_stage("event-loop-returned");
+#endif
                 if (delegate) {
                     metal = [delegate finishPresentation];
                     [delegate writeSchedulingMetrics];
                 }
             } @finally {
+#ifdef COASTAL_FIXTURE_REPLAY
+                [fixtureTimer invalidate];
+#endif
                 if (stressActivity) [NSProcessInfo.processInfo endActivity:stressActivity];
                 application.delegate = nil;
                 [delegate detach];
             }
+#ifdef COASTAL_FIXTURE_REPLAY
+            if (fixtureDeadline) return 2;
+#endif
             if (!delegate) return status;
             const auto viewport = session->viewport();
             const auto metrics = [delegate metrics];

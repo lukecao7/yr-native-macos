@@ -35,8 +35,8 @@ bool enabled() noexcept {
     return requested;
 }
 
-void record_launch() {
-    std::fprintf(stdout, "FIXTURE_CONTROL_STAGE main-entry %.9f %d\n", CACurrentMediaTime(),
+void record_stage(const char* name) {
+    std::fprintf(stdout, "FIXTURE_CONTROL_STAGE %s %.9f %d\n", name, CACurrentMediaTime(),
                  NSProcessInfo.processInfo.processIdentifier);
     std::fflush(stdout);
 }
@@ -141,13 +141,14 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
     if (focus != _focus) {
         std::fprintf(stdout, "FIXTURE_SPACE_FOCUS %.9f %ld %d %d %d %d %d %d\n",
                      now, static_cast<long>(number), active, key, first, suspended, modal, visible);
+        std::fflush(stdout);
         _focus = focus;
     }
     const bool ready = window && active && key && first && !suspended && !modal && visible && number > 0 && display;
     const bool same_window = number == _number && display == _display && NSEqualRects(frame, _frame);
     if (_enqueuedAt) {
         if (!ready || !same_window) {
-            std::fprintf(stdout, "FIXTURE_CONTROL_STAGE window-changed %.9f 0 0\n", now);
+            coastal::macos_host::fixture_input::record_stage("window-changed");
         } else if (now - _enqueuedAt >= 1.1) {
             std::fprintf(stdout, "FIXTURE_LOCAL_CONTROL_EXIT %.9f\n", now);
         } else {
@@ -194,7 +195,7 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
                  unsigned(down.keyCode), down.isARepeat != NO, modifier_flags(down),
                  [down.characters isEqualToString:@" "] != NO,
                  [down.charactersIgnoringModifiers isEqualToString:@" "] != NO);
-    std::fflush(stdout);
+    coastal::macos_host::fixture_input::record_stage("space-queued");
 }
 
 @end

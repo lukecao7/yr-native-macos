@@ -16,7 +16,7 @@ mac_host_tests := $(addprefix $(mac_host_obj)/,data_directory_test audio_queue_s
 
 .PHONY: macos-host macos-host-fixture macos-host-test macos-host-script-replay-test
 macos-host: $(mac_host_app)/$(mac_host_executable)
-macos-host-fixture: $(mac_host_fixture_app)/$(mac_host_executable)
+macos-host-fixture: $(mac_host_fixture_app)/$(mac_host_executable) $(mac_host_obj)/activate_input_fixture
 macos-host-script-replay-test: macos-host-fixture
 	python3 tests/macos_host_script_replay_test.py $(mac_host_fixture_app)/$(mac_host_executable)
 macos-host-test: macos-host $(mac_host_tests)
@@ -42,6 +42,9 @@ $(mac_host_obj)/input_view_fixture.o: $(mac_host_dir)/input_view.mm $(mac_host_h
 
 $(mac_host_obj)/fixture.o: tests/macos_host_fixture.cpp $(mac_host_headers) | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) -c $< -o $@
+
+$(mac_host_obj)/activate_input_fixture: tests/macos_host_activate_fixture.mm | $(mac_host_obj)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) -fobjc-arc $< -framework AppKit -o $@
 
 $(mac_host_obj)/%_test: tests/macos_host_%_test.cpp $(mac_host_obj)/%.o $(mac_host_headers) | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) $(filter %.cpp %.o,$^) $(LDLIBS) -o $@
