@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "fixture_input_probe.h"
 #include "input_view.h"
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string_view>
 
 namespace {
@@ -61,6 +63,15 @@ void record_restore_state(const char* stage, const WindowSample& sample) {
     std::fflush(stdout);
 }
 
+void record_display_mode(NSWindow* window, unsigned display) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+    if (!mode) return;
+    std::fprintf(stdout, "FIXTURE_DRAWABLE_DISPLAY %u %.6f %zu %zu %zu %zu %.6f\n",
+                 display, window.backingScaleFactor, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode),
+                 CGDisplayModeGetPixelWidth(mode), CGDisplayModeGetPixelHeight(mode), CGDisplayModeGetRefreshRate(mode));
+    CGDisplayModeRelease(mode);
+}
+
 }  // namespace
 
 namespace coastal::macos_host::fixture_input {
@@ -71,6 +82,15 @@ bool enabled() noexcept {
         return value && std::string_view(value) == "1";
     }();
     return requested;
+}
+
+unsigned maximum_drawables() {
+    const auto* setting = std::getenv("COASTAL_FIXTURE_MAX_DRAWABLES");
+    if (!setting || !enabled()) return 0;
+    const std::string_view value(setting);
+    if (value == "2") return 2;
+    if (value == "3") return 3;
+    throw std::invalid_argument("Expected 2 or 3 fixture drawables");
 }
 
 void record_stage(const char* name) {
@@ -254,6 +274,7 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
             [self failWindowChange];
         } else if (sample.time - _enqueuedAt >= 1.1) {
             std::fprintf(stdout, "FIXTURE_LOCAL_CONTROL_EXIT %.9f\n", sample.time);
+            if (coastal::macos_host::fixture_input::maximum_drawables()) record_display_mode(_window, sample.display);
             [self stop];
             [NSApp terminate:nil];
         }

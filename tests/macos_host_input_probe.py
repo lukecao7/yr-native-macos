@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NS_PER_SECOND = 1_000_000_000
 COLORS = ((207, 233, 102, 255), (255, 136, 94, 255))
 RAW_FILES = ("host.log", "presented.json")
+DRAWABLE_RECORDS = ("FIXTURE_DRAWABLE_CONFIG", "FIXTURE_DRAWABLE_FINAL", "FIXTURE_DRAWABLE_DISPLAY")
 STARTUP_STAGES = ("main-entry", "opening-generated-session", "creating-appkit", "appkit-created",
                   "before-event-loop", "startup-active", "window-delegate-installed", "space-queued",
                   "event-loop-returned")
@@ -190,11 +191,48 @@ def verify_restore(rows, one, draws, pid, window, display, geometry, stable, beg
                   "restoredForegroundSamples": len(focused)}
 
 
-def verify(output, hide_and_restore=False):
+def read_drawable_comparison(one, requested, display, metrics, scheduler, changed):
+    setting, adopted, cpu_slots, queue_capacity, device, sync, transaction = map(
+        int, one("FIXTURE_DRAWABLE_CONFIG").split())
+    final, width, height, final_sync, final_transaction = map(int, one("FIXTURE_DRAWABLE_FINAL").split())
+    display_id, scale, mode_width, mode_height, pixel_width, pixel_height, refresh = (
+        one("FIXTURE_DRAWABLE_DISPLAY").split())
+    scale, refresh = float(scale), float(refresh)
+    mode_size = [int(mode_width), int(mode_height)]
+    pixel_size = [int(pixel_width), int(pixel_height)]
+    viewport = [metrics["viewportWidth"], metrics["viewportHeight"]]
+    refresh_interval = scheduler["requestedIntervalNs"]
+    require(requested in (2, 3) and requested == setting == adopted == final,
+            "Metal layer drawable limit disagrees with the requested comparison setting")
+    require(cpu_slots == queue_capacity == 3 and device > 0 and sync == final_sync == 1
+            and transaction == final_transaction == 0,
+            "CPU slots, command queue capacity or Metal display settings differed from the fixture controls")
+    require(int(display_id) == display and min(width, height, *mode_size, *pixel_size) > 0
+            and math.isfinite(scale) and scale > 0 and math.isfinite(refresh) and refresh >= 0
+            and viewport == [1024, 768] and scheduler["source"] == "cv-display-link"
+            and type(refresh_interval) is int and refresh_interval > 0,
+            "The fixture viewport, display mode or display clock disagrees with the comparison controls")
+    gpu_start, gpu_end, gpu_callback = (changed[key] for key in ("gpuStart", "gpuEnd", "gpuCallback"))
+    require(all(map(math.isfinite, (gpu_start, gpu_end, gpu_callback)))
+            and 0 < changed["commitBegin"] <= gpu_start < gpu_end <= gpu_callback
+            and gpu_end <= changed["presentedAt"], "Invalid GPU timestamps for the first changed presentation")
+    return {"requestedMaximumDrawables": requested, "adoptedMaximumDrawables": adopted,
+            "exitMaximumDrawables": final, "cpuBufferSlots": cpu_slots, "commandQueueCapacity": queue_capacity,
+            "metalDeviceRegistryID": device, "displaySyncEnabled": bool(sync),
+            "presentsWithTransaction": bool(transaction), "sourceViewportPixels": viewport,
+            "drawablePixels": [width, height], "backingScaleFactor": scale, "displayModeSize": mode_size,
+            "displayModePixels": pixel_size, "displayModeRefreshHz": refresh,
+            "displayClockSource": scheduler["source"], "requestedIntervalNs": refresh_interval,
+            "gpuEndToPresentedMs": (changed["presentedAt"] - gpu_end) * 1000}
+
+
+def verify(output, hide_and_restore=False, maximum_drawables=None):
     process = json.loads((output / "process.json").read_text())
     require(process["returncode"] == 0 and process["timedOut"] is False, "Fixture did not exit normally")
     require(process.get("hideAndRestore", False) is hide_and_restore,
             "The recorded mode does not match the --hide-and-restore flag")
+    require(process.get("maximumDrawables") == maximum_drawables,
+            "The recorded drawable limit does not match the --maximum-drawables flag")
     if hide_and_restore:
         require(process.get("restoreActivationReturncode") == 0, "The restore activation helper did not succeed")
     recorded_pid = process["pid"]
@@ -218,6 +256,9 @@ def verify(output, hide_and_restore=False):
         require(len(values) == 1, f"Expected one {prefix}, found {len(values)}")
         return values[0]
 
+    if maximum_drawables is None:
+        require(not any(rows(prefix) for prefix in DRAWABLE_RECORDS),
+                "Unexpected drawable-comparison evidence without --maximum-drawables")
     window, display, marker, stable, begin, enqueued, dispatch, exit_at, geometry = read_route(rows, one, process)
     if not hide_and_restore:
         require(not rows("FIXTURE_RESTORE_STATE") and not rows("FIXTURE_RESTORE_BASELINE"),
@@ -306,6 +347,16 @@ def verify(output, hide_and_restore=False):
               "submittedDrawables": len(draws), "positivePresentations": len(positive), "rawSHA256": digests}
     if restore_result is not None:
         result["hideAndRestore"] = restore_result
+    if maximum_drawables is not None:
+        comparison = read_drawable_comparison(one, maximum_drawables, display, metrics, scheduler, earliest)
+        executable_digest = process["fixtureExecutableSHA256"]
+        data_digest = hashlib.sha256((output / "generated/fixture.mix").read_bytes()).hexdigest()
+        require(re.fullmatch(r"[0-9a-f]{64}", executable_digest)
+                and process["fixtureExecutableSHA256After"] == executable_digest
+                and data_digest == process["fixtureDataSHA256"],
+                "Fixture executable identity or generated data differs from the comparison receipt")
+        comparison.update(fixtureExecutableSHA256=executable_digest, fixtureDataSHA256=data_digest)
+        result["drawableComparison"] = comparison
     return result
 
 
@@ -343,7 +394,7 @@ def wait_for_unhide(path, process, deadline):
     return False
 
 
-def run(output, hide_and_restore=False):
+def run(output, hide_and_restore=False, maximum_drawables=None):
     output.mkdir(mode=0o700)
     data = output / "generated"
     subprocess.run([sys.executable, "-B", str(ROOT / "tests/macos_host_fixture_data.py"), str(data)], check=True)
@@ -355,8 +406,14 @@ def run(output, hide_and_restore=False):
                COASTAL_FIXTURE_LOCAL_SPACE_CONTROL="1", COASTAL_PRESENTED_TRACE=str(output / "presented.json"))
     if hide_and_restore:
         env["COASTAL_FIXTURE_HIDE_AND_RESTORE"] = "1"
+    if maximum_drawables is not None:
+        env["COASTAL_FIXTURE_MAX_DRAWABLES"] = str(maximum_drawables)
     fixture = (ROOT / "build/CoastalHostFixture.app/Contents/MacOS/CoastalMacHost").resolve(strict=True)
     activator = ROOT / "build/macos_host/activate_input_fixture"
+    identities = {}
+    if maximum_drawables is not None:
+        identities = {"fixtureExecutableSHA256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+                      "fixtureDataSHA256": hashlib.sha256((data / "fixture.mix").read_bytes()).hexdigest()}
     command = [fixture, "--data-dir", data, "--skirmish-map", "Fixture.map", "--windowed", "--window-size", "640x480"]
     with (output / "host.log").open("xb", buffering=0) as log:
         with subprocess.Popen(command, cwd=output, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -384,6 +441,10 @@ def run(output, hide_and_restore=False):
             if hide_and_restore:
                 status["hideAndRestore"] = True
                 status["restoreActivationReturncode"] = restore_activation_returncode
+    if identities:
+        status.update(maximumDrawables=maximum_drawables, **identities)
+        status["fixtureExecutableSHA256After"] = (
+            hashlib.sha256(fixture.read_bytes()).hexdigest() if fixture.is_file() else None)
     evidence = {name: (output / name).read_bytes() for name in RAW_FILES if (output / name).is_file()}
     status["rawSHA256"] = {name: hashlib.sha256(data).hexdigest() for name, data in evidence.items() if data}
     (output / "process.json").write_text(json.dumps(status) + "\n")
@@ -391,6 +452,9 @@ def run(output, hide_and_restore=False):
             and (not hide_and_restore or restore_activation_returncode == 0)
             and set(status["rawSHA256"]) == set(RAW_FILES),
             f"Fixture failed or left incomplete evidence. See {output / 'host.log'}")
+    if identities:
+        require(status["fixtureExecutableSHA256After"] == identities["fixtureExecutableSHA256"],
+                "The fixture executable changed during the measurement")
 
 
 def main():
@@ -399,13 +463,15 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--hide-and-restore", action="store_true",
                         help="measure or verify input after one AppKit hide and restore")
+    parser.add_argument("--maximum-drawables", type=int, choices=(2, 3),
+                        help="measure or verify an explicit fixture Metal drawable limit")
     args = parser.parse_args()
     output = args.directory.resolve()
     try:
         if args.mode == "run":
-            run(output, args.hide_and_restore)
+            run(output, args.hide_and_restore, args.maximum_drawables)
         else:
-            print(json.dumps(verify(output, args.hide_and_restore), indent=2))
+            print(json.dumps(verify(output, args.hide_and_restore, args.maximum_drawables), indent=2))
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 
