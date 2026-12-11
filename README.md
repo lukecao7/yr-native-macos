@@ -114,6 +114,8 @@ export COASTAL_PRESENTED_TRACE="$fixture_dir/long-times.json"
 export COASTAL_PRESENTED_TRACE_TIMES_ONLY=1
 ```
 
+复测一小时可另设 `COASTAL_PRESENTED_TRACE_CAPACITY=262144` 并导出该变量，给本次 JSON 选一个新文件名。保持窗口在前台，正常退出后核对 `capacity` 为 262144、`firstRetainedCallbackIndex` 为 0、`truncated` 为 false，且 `retainedCallbacks` 等于 `positiveCallbacks` 并超过 131072。
+
 ### 无窗口回放自制测试会话
 
 `make macos-host-script-replay-test` 使用同一套自制测试数据，核对脚本文件和标准输入得到的帧序号与 PNG。回放只在 `CoastalHostFixture.app` 可用。宿主直接向测试会话传递输入，在指定帧写出光栅图，整个过程无需打开窗口或移动桌面指针。保留上文生成的 `fixture_dir`，为每次回放指定一个尚未创建的输出子目录。
