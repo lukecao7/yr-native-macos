@@ -80,9 +80,12 @@ struct KeyEvent {
     std::string_view characters_ignoring_modifiers;
 };
 
+enum class SnapshotResult { Saved, SaveFailed, Loaded, LoadFailed };
+
 class Session {
 public:
     using FrameReadyHandler = std::function<void()>;
+    using SnapshotResultHandler = std::function<void(SnapshotResult)>;
     virtual ~Session() = default;
     virtual Viewport viewport() const noexcept = 0;
     // The dimensions of the next deliverable frame when viewport changes dynamically.
@@ -127,6 +130,9 @@ public:
     // Deactivate host callback state and clear this before joining a publisher.
     virtual bool supports_frame_ready_notifications() const noexcept { return false; }
     virtual void set_frame_ready_handler(FrameReadyHandler) noexcept {}
+    // Reports the completed save or load on the input owner. A worker session
+    // installs the handler in input order; the callback must not wait for AppKit.
+    virtual void set_snapshot_result_handler(SnapshotResultHandler) noexcept {}
     virtual void pointer_event(PointerEvent event) noexcept = 0;
     virtual void scroll_event(ScrollEvent) noexcept {}
     virtual void key_event(KeyEvent) noexcept {}
