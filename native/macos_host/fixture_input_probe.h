@@ -12,10 +12,17 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept;
 
 #ifdef __OBJC__
 #import <AppKit/AppKit.h>
+#include <optional>
+#include "presented_trace.h"
 @class CoastalInputView;
 
+using CoastalFixturePresentedDrawable =
+    std::optional<coastal::macos_host::PresentedDrawableObservation> (^)(double hostTime);
+
 @interface CoastalFixtureInputProbe : NSObject
-- (instancetype)initWithWindow:(NSWindow*)window view:(CoastalInputView*)view;
+- (instancetype)initWithWindow:(NSWindow*)window
+                          view:(CoastalInputView*)view
+             presentedDrawable:(CoastalFixturePresentedDrawable)presentedDrawable;
 - (void)stop;
 @end
 

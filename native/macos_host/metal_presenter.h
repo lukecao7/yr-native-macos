@@ -5,6 +5,7 @@
 
 #include "display_clock.h"
 #include "frame_delivery.h"
+#include "presented_trace.h"
 
 namespace coastal::macos_host {
 
@@ -39,6 +40,8 @@ struct MetalMetrics {
 - (std::span<std::uint8_t>)writablePixels;
 - (BOOL)enableScene:(const std::shared_ptr<const coastal::rts::view3d::TerrainMesh>&)terrain;
 - (coastal::macos_host::FramePresentation)presentFrame:(const coastal::macos_host::Frame&)frame;
+// Available only when the per-drawable trace is enabled.
+- (std::optional<coastal::macos_host::PresentedDrawableObservation>)presentedDrawableSubmittedAfter:(double)hostTime;
 - (coastal::macos_host::MetalMetrics)metrics;
 - (void)finish;
 @end

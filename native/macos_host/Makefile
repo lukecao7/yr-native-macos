@@ -44,7 +44,7 @@ $(mac_host_obj)/fixture.o: tests/macos_host_fixture.cpp $(mac_host_headers) | $(
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) -c $< -o $@
 
 $(mac_host_obj)/activate_input_fixture: tests/macos_host_activate_fixture.mm | $(mac_host_obj)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) -fobjc-arc $< -framework AppKit -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) -fobjc-arc $< -framework AppKit -framework QuartzCore -o $@
 
 $(mac_host_obj)/%_test: tests/macos_host_%_test.cpp $(mac_host_obj)/%.o $(mac_host_headers) | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) $(filter %.cpp %.o,$^) $(LDLIBS) -o $@

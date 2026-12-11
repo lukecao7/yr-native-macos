@@ -193,6 +193,20 @@ public:
         }
     }
 
+    std::optional<host::PresentedDrawableObservation> presented_drawable_submitted_after(double host_time) {
+        const std::lock_guard lock(mutex_);
+        if (!drawables_) return std::nullopt;
+        const auto end = drawables_->count;
+        const auto first = end - drawables_->rows.size();
+        for (auto index = end; index > first;) {
+            const auto& row = drawables_->rows[--index % presentation_samples];
+            if (row.request_begin <= host_time) break;
+            if (row.gpu_completed && row.presented_at >= row.commit_begin &&
+                row.presented_callback >= row.presented_at) return host::PresentedDrawableObservation{index, row};
+        }
+        return std::nullopt;
+    }
+
     host::MetalMetrics metrics(const std::string& trace_path, std::uint64_t submitted_frames) {
         host::MetalMetrics result;
         host::DisplayClock clock;
@@ -565,6 +579,10 @@ private:
     _nextBuffer = (_writingBuffer + 1) % buffer_count;
     // Poll confirmation on the next regular display pulse or fallback timer.
     return _pendingDisplay ? host::FramePresentation::Unavailable : host::FramePresentation::Presented;
+}
+
+- (std::optional<host::PresentedDrawableObservation>)presentedDrawableSubmittedAfter:(double)hostTime {
+    return _history->presented_drawable_submitted_after(hostTime);
 }
 
 - (host::MetalMetrics)metrics {
