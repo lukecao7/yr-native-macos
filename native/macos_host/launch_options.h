@@ -36,6 +36,7 @@ struct LaunchOptions {
     std::optional<WindowSize> viewport;
     std::optional<MouseControlMode> mouse_mode;
     ProducerPacing producer_pacing = ProducerPacing::RuntimeInterval;
+    std::filesystem::path save_directory;
 };
 
 enum class FixtureReplay { Disabled, Enabled };
@@ -45,6 +46,8 @@ std::optional<LaunchOptions> parse_launch_options(
     std::span<const std::string_view> arguments, std::string& error,
     FixtureReplay replay = FixtureReplay::Disabled);
 std::optional<std::filesystem::path> validate_data_directory(
+    const std::filesystem::path& path, std::string& error);
+std::optional<std::filesystem::path> validate_save_directory(
     const std::filesystem::path& path, std::string& error);
 
 }  // namespace coastal::macos_host

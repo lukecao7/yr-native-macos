@@ -60,7 +60,8 @@ public:
         : world_(std::move(world)), navigator_(options.threads, options.strict_audit),
           raster_budget_(options.viewport ? Viewport{options.viewport->width, options.viewport->height}
                                           : maximum_live_raster),
-          save_path_(options.data_directory / "CoastalHost.snapshot"),
+          save_path_((options.save_directory.empty() ? options.data_directory : options.save_directory)
+                     / "CoastalHost.snapshot"),
           threads_(options.threads), audit_(options.strict_audit), stress_(options.stress),
           adaptive_(options.adaptive_ai), cycle_views_(options.cycle_views) {
         if (stress_) {
