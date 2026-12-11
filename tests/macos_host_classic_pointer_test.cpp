@@ -134,6 +134,34 @@ public:
         return std::move(*restored);
     }
 
+    void check_save_directory() const {
+        auto configured = options_;
+        configured.save_directory = options_.data_directory / "separate saves";
+        fs::create_directory(configured.save_directory);
+        const auto custom_save = configured.save_directory / save_.filename();
+        auto checkpoint = start;
+        checkpoint.step = 301;
+        std::string error;
+        if (!save_world(custom_save, checkpoint, error)) throw std::runtime_error(error);
+        const auto legacy_file = file_identity(save_);
+        const auto custom_file = file_identity(custom_save);
+
+        auto runtime = create_session(configured, error);
+        if (!runtime) throw std::runtime_error(error);
+        key(*runtime, 101); // Read the selected directory before any simulation ticks.
+        key(*runtime, 96); // Write the loaded state back through the same session.
+        const auto deadline = FrameClock::now() + std::chrono::seconds(8);
+        while (file_identity(custom_save) == custom_file && FrameClock::now() < deadline) {
+            runtime->advance_frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        require(file_identity(custom_save) != custom_file, "F5 writes the selected directory.");
+        require(file_identity(save_) == legacy_file, "F5 leaves the legacy save in place.");
+        auto restored = load_world(custom_save, error);
+        if (!restored) throw std::runtime_error(error);
+        require(restored->step == checkpoint.step, "F9 loads the selected directory.");
+    }
+
     World start;
 private:
     LaunchOptions options_;
@@ -268,8 +296,9 @@ int main(int argc, char** argv) {
         }
         Replay replay(directory);
         check(replay);
+        replay.check_save_directory();
         if (argc == 1) fs::remove_all(directory);
-        std::cout << "PASS 19 public 2D pointer checkpoints through actual session events, live resize, F9, F5, rendered ticks and loaded world state\n";
+        std::cout << "PASS 19 public 2D pointer checkpoints, live resize, and F9/F5 with default and separate save directories\n";
     } catch (const std::exception& error) {
         std::cerr << "classic_pointer_test: " << error.what() << '\n';
         return 1;

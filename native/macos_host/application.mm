@@ -1111,7 +1111,8 @@ int main(int argc, char** argv) {
 #endif
             if (!options) return startup_error(error);
             if (options->help) {
-                std::cout << "Usage: CoastalMacHost [--data-dir DIRECTORY] [--skirmish-map FILE.map] [--strict-audit] [--threads=1|4|8] [--stress [--cycle-views]] [--adaptive-ai]\n"
+                std::cout << "Usage: CoastalMacHost [--data-dir DIRECTORY] [--save-dir DIRECTORY] [--skirmish-map FILE.map] [--strict-audit] [--threads=1|4|8] [--stress [--cycle-views]] [--adaptive-ai]\n"
+                             "Saves: --save-dir selects an existing writable directory for F5/F9 (default: the data directory).\n"
                              "Display: --fullscreen or --windowed, optionally --window-size WIDTHxHEIGHT (points), --viewport WIDTHxHEIGHT (live raster ceiling in pixels).\n"
                              "Input: --mouse-mode modern|classic.\n";
 #ifdef COASTAL_FIXTURE_REPLAY
@@ -1119,6 +1120,12 @@ int main(int argc, char** argv) {
                              "with an explicit --data-dir.\n";
 #endif
                 return 0;
+            }
+
+            if (!options->save_directory.empty()) {
+                auto directory = host::validate_save_directory(options->save_directory, error);
+                if (!directory) return startup_error(error);
+                options->save_directory = std::move(*directory);
             }
 
 #ifdef COASTAL_FIXTURE_REPLAY
