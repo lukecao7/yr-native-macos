@@ -79,6 +79,11 @@ struct DrawableTraceRow {
     bool gpu_completed = false;
 };
 
+struct PresentedDrawableObservation {
+    std::uint64_t submission;
+    DrawableTraceRow row;
+};
+
 // The rings and counters must come from one locked history snapshot. Entries
 // occupy physical ring slots, with the most recent at (valid_callbacks-1)%cap.
 bool write_presented_trace(const char* new_absolute_path, std::span<const PresentedFrame> ring,

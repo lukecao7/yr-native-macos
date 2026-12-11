@@ -165,6 +165,9 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
 - (void)resetFrameElapsed;
 - (host::FramePresentation)presentFrame:(const host::Frame&)frame;
 - (std::optional<host::MetalMetrics>)finishPresentation;
+#ifdef COASTAL_FIXTURE_REPLAY
+- (std::optional<host::PresentedDrawableObservation>)fixtureDrawableSubmittedAfter:(double)hostTime;
+#endif
 @end
 
 @implementation CoastalFrameView {
@@ -280,6 +283,13 @@ NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle)
     [_metal finish];
     return [_metal metrics];
 }
+
+#ifdef COASTAL_FIXTURE_REPLAY
+- (std::optional<host::PresentedDrawableObservation>)fixtureDrawableSubmittedAfter:(double)hostTime {
+    if (!_metal) return std::nullopt;
+    return [_metal presentedDrawableSubmittedAfter:hostTime];
+}
+#endif
 
 - (void)drawRect:(NSRect)dirtyRect {
     if (_metal) return;
@@ -649,7 +659,13 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 - (void)start {
 #ifdef COASTAL_FIXTURE_REPLAY
     if (host::fixture_input::enabled()) {
-        _fixtureInputProbe = [[CoastalFixtureInputProbe alloc] initWithWindow:_window view:_surface];
+        __weak CoastalFrameView* surface = _surface;
+        _fixtureInputProbe = [[CoastalFixtureInputProbe alloc] initWithWindow:_window view:_surface
+            presentedDrawable:^std::optional<host::PresentedDrawableObservation>(double hostTime) {
+                CoastalFrameView* view = surface;
+                if (!view) return std::nullopt;
+                return [view fixtureDrawableSubmittedAfter:hostTime];
+            }];
     }
 #endif
     _initialWindowNeedsKey = YES;
