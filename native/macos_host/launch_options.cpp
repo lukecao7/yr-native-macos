@@ -2,8 +2,10 @@
 #include "macos_host/launch_options.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <system_error>
+#include <unistd.h>
 
 namespace coastal::macos_host {
 namespace {
@@ -28,6 +30,33 @@ bool valid_map_filename(std::string_view name) {
                           [](char actual, char target) { return ascii_lower(actual) == target; });
     };
     return matches(".map") || matches(".yrm");
+}
+
+std::optional<std::filesystem::path> validate_directory(
+    const std::filesystem::path& path, const std::string& label, std::string& error) {
+    error.clear();
+    if (path.empty() ||
+        path.native().find(std::filesystem::path::value_type{}) != std::filesystem::path::string_type::npos) {
+        error = "Provide a valid " + label + " directory path.";
+        return std::nullopt;
+    }
+
+    std::error_code status;
+    auto resolved = std::filesystem::canonical(path, status);
+    if (status) {
+        error = "Unable to resolve the " + label + " directory (" + status.message() + ").";
+        return std::nullopt;
+    }
+    const bool directory = std::filesystem::is_directory(resolved, status);
+    if (status) {
+        error = "Unable to inspect the " + label + " directory (" + status.message() + ").";
+        return std::nullopt;
+    }
+    if (!directory) {
+        error = "Choose a " + label + " directory.";
+        return std::nullopt;
+    }
+    return resolved;
 }
 
 }  // namespace
@@ -76,6 +105,7 @@ std::optional<LaunchOptions> parse_launch_options(
         const auto name = argument.substr(0, separator);
         std::filesystem::path* path = nullptr;
         if (name == "--data-dir") path = &options.data_directory;
+        if (name == "--save-dir") path = &options.save_directory;
         if (replay == FixtureReplay::Enabled && name == "--script-file") path = &options.script_file;
         if (replay == FixtureReplay::Enabled && name == "--script-output") path = &options.script_output;
         const bool window_size = name == "--window-size";
@@ -182,26 +212,15 @@ std::optional<LaunchOptions> parse_launch_options(
 
 std::optional<std::filesystem::path> validate_data_directory(
     const std::filesystem::path& path, std::string& error) {
-    error.clear();
-    if (path.empty() ||
-        path.native().find(std::filesystem::path::value_type{}) != std::filesystem::path::string_type::npos) {
-        error = "Provide a valid data directory path.";
-        return std::nullopt;
-    }
+    return validate_directory(path, "data", error);
+}
 
-    std::error_code status;
-    auto resolved = std::filesystem::canonical(path, status);
-    if (status) {
-        error = "Unable to resolve the data directory (" + status.message() + ").";
-        return std::nullopt;
-    }
-    const bool directory = std::filesystem::is_directory(resolved, status);
-    if (status) {
-        error = "Unable to inspect the data directory (" + status.message() + ").";
-        return std::nullopt;
-    }
-    if (!directory) {
-        error = "Choose a data directory.";
+std::optional<std::filesystem::path> validate_save_directory(
+    const std::filesystem::path& path, std::string& error) {
+    auto resolved = validate_directory(path, "save", error);
+    if (resolved && ::access(resolved->c_str(), W_OK | X_OK) != 0) {
+        const auto status = std::error_code(errno, std::generic_category());
+        error = "The save directory must be writable (" + status.message() + ").";
         return std::nullopt;
     }
     return resolved;

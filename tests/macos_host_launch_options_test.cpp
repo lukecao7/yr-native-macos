@@ -12,6 +12,7 @@ using coastal::macos_host::FixtureReplay;
 using coastal::macos_host::LaunchOptions;
 using coastal::macos_host::parse_launch_options;
 using coastal::macos_host::validate_data_directory;
+using coastal::macos_host::validate_save_directory;
 namespace fs = std::filesystem;
 
 namespace {
@@ -58,17 +59,19 @@ void expect_invalid(std::initializer_list<std::string_view> args, std::string_vi
 void test_launch_options() {
     std::string error = "Previous error.";
     const auto defaults = parse({}, error);
-    expect(defaults && defaults->data_directory.empty() && defaults->skirmish_map.empty() &&
+    expect(defaults && defaults->data_directory.empty() && defaults->save_directory.empty() &&
+           defaults->skirmish_map.empty() &&
            !defaults->strict_audit && !defaults->help && error.empty(), "Defaults and error reset");
 
-    const auto split = parse({"--strict-audit", "--data-dir", "Local files/資料",
+    const auto split = parse({"--strict-audit", "--data-dir", "Local files/資料", "--save-dir", "存檔 files",
                               "--skirmish-map", "測試 Grid.MAP"}, error);
-    expect(split && split->data_directory == "Local files/資料" &&
+    expect(split && split->data_directory == "Local files/資料" && split->save_directory == "存檔 files" &&
            split->skirmish_map == "測試 Grid.MAP" && split->strict_audit && !split->help &&
            error.empty(), "Separated flags and Unicode filenames with spaces");
 
-    const auto attached = parse({"--data-dir=./Local=files", "--skirmish-map=Board 2.YrM"}, error);
-    expect(attached && attached->data_directory == "./Local=files" &&
+    const auto attached = parse({"--data-dir=./Local=files", "--save-dir=./Save=files",
+                                 "--skirmish-map=Board 2.YrM"}, error);
+    expect(attached && attached->data_directory == "./Local=files" && attached->save_directory == "./Save=files" &&
            attached->skirmish_map == "Board 2.YrM" && !attached->strict_audit &&
            error.empty(), "Inline values and case-insensitive map suffix");
 
@@ -122,6 +125,9 @@ void test_launch_options() {
     expect_invalid({"--data-dir", ""}, "Empty separated data directory");
     expect_invalid({"--data-dir", std::string_view("data\0other", 10)}, "NUL in data directory");
     expect_invalid({"--data-dir=first", "--data-dir", "second"}, "Duplicate data directory");
+    expect_invalid({"--save-dir"}, "Missing save directory argument");
+    expect_invalid({"--save-dir="}, "Empty inline save directory");
+    expect_invalid({"--save-dir=first", "--save-dir", "second"}, "Duplicate save directory");
     expect_invalid({"--skirmish-map"}, "Missing map filename");
     expect_invalid({"--skirmish-map="}, "Empty inline map filename");
     expect_invalid({"--skirmish-map=Demo.map", "--skirmish-map=Second.yrm"}, "Duplicate map filename");
@@ -193,6 +199,19 @@ void test_directories() {
     expect(!validate_data_directory(temporary.path / "missing", error) && !error.empty(),
            "Missing directory is rejected");
     expect(!validate_data_directory({}, error) && !error.empty(), "Empty directory path is rejected");
+
+    expect(validate_save_directory(alias, error) == expected && error.empty(),
+           "Save directory resolves to its writable destination");
+    expect(!validate_save_directory(loose_file, error) && error.find("save directory") != error.npos,
+           "A regular file is rejected as a save directory");
+    expect(!validate_save_directory(temporary.path / "missing", error) && error.find("save directory") != error.npos,
+           "A missing save directory is rejected");
+    fs::permissions(data, fs::perms::owner_read | fs::perms::owner_exec);
+    expect(validate_data_directory(data, error) == expected && error.empty(), "Read-only data can still be opened");
+    if (::getuid() != 0) {
+        expect(!validate_save_directory(data, error) && error.find("writable") != error.npos,
+               "A read-only save directory is rejected");
+    }
 
     auto invalid = data.native();
     invalid.push_back(fs::path::value_type{});
