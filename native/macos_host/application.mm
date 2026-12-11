@@ -144,6 +144,45 @@ void install_app_menu(NSApplication* application) {
     application.mainMenu = bar;
 }
 
+NSMenuItem* install_file_menu(NSApplication* application, id target, SEL save, SEL load) {
+    NSMenu* file = [[NSMenu alloc] initWithTitle:@"File"];
+    [file addItemWithTitle:@"Save a Copy…" action:save keyEquivalent:@""].target = target;
+    [file addItemWithTitle:@"Load Saved Progress…" action:load keyEquivalent:@""].target = target;
+    NSMenuItem* entry = [[NSMenuItem alloc] initWithTitle:@"File" action:nil keyEquivalent:@""];
+    entry.submenu = file;
+    [application.mainMenu addItem:entry];
+    return entry;
+}
+
+NSSavePanel* make_snapshot_panel(host::SnapshotOperation operation) {
+    NSSavePanel* panel;
+    if (operation == host::SnapshotOperation::Save) {
+        panel = [NSSavePanel savePanel];
+        panel.title = @"Save a Copy";
+        panel.nameFieldStringValue = @"CoastalHost Copy.snapshot";
+        panel.directoryURL = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                                  inDomains:NSUserDomainMask].firstObject;
+        panel.canCreateDirectories = YES;
+        panel.allowsOtherFileTypes = NO;
+        panel.canSelectHiddenExtension = NO;
+        panel.extensionHidden = NO;
+    } else {
+        NSOpenPanel* open = [NSOpenPanel openPanel];
+        open.title = @"Load Saved Progress";
+        open.canChooseFiles = YES;
+        open.canChooseDirectories = NO;
+        open.allowsMultipleSelection = NO;
+        panel = open;
+    }
+    // Match the filename extension without requiring a registered document
+    // type or a newer macOS version than the host already requires.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    panel.allowedFileTypes = @[@"snapshot"];
+#pragma clang diagnostic pop
+    return panel;
+}
+
 NSMenuItem* install_view_menu(NSApplication* application, id target, SEL toggle) {
     NSMenu* view = [[NSMenu alloc] initWithTitle:@"View"];
     NSMenuItem* command = [view addItemWithTitle:@"Enter Full Screen" action:toggle keyEquivalent:@"f"];
@@ -474,7 +513,7 @@ std::unique_ptr<host::Session> open_launch_session(host::LaunchOptions& options,
 
 @end
 
-@interface CoastalAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@interface CoastalAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 - (instancetype)initWithSession:(host::Session*)session
                       launchedAt:(host::FrameClock::time_point)launchedAt
                     stressWindow:(BOOL)stressWindow
@@ -482,6 +521,8 @@ std::unique_ptr<host::Session> open_launch_session(host::LaunchOptions& options,
                   initiallyFull:(BOOL)initiallyFull
                persistWindowMode:(BOOL)persistWindowMode;
 - (void)toggleWindowMode:(id)sender;
+- (IBAction)saveCopy:(id)sender;
+- (IBAction)loadSavedProgress:(id)sender;
 - (void)start;
 - (void)showSnapshotResult:(host::SnapshotResult)result;
 - (void)makeInitialWindowKeyIfActive;
@@ -550,10 +591,14 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     NSWindow* _window;
     CoastalGameCanvas* _canvas;
     CoastalFrameView* _surface;
+    NSMenuItem* _fileMenu;
     NSMenuItem* _fullscreenItem;
+    NSSavePanel* _snapshotPanel;
     NSString* _snapshotBaseTitle;
     NSString* _snapshotResultTitle;
     NSTimer* _snapshotResultTimer;
+    std::shared_ptr<std::atomic<std::size_t>> _snapshotFailures;
+    std::size_t _shownSnapshotFailures;
     id _displayShortcutMonitor;
 #ifdef COASTAL_FIXTURE_REPLAY
     CoastalFixtureInputProbe* _fixtureInputProbe;
@@ -640,6 +685,8 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
         _window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
         _window.contentMinSize = NSMakeSize(400, 300);
         [_window center];
+        if (session->supports_snapshot_files())
+            _fileMenu = install_file_menu(NSApp, self, @selector(saveCopy:), @selector(loadSavedProgress:));
         _fullscreenItem = install_view_menu(NSApp, self, @selector(toggleWindowMode:));
         __weak CoastalAppDelegate* target = self;
         _displayShortcutMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
@@ -663,9 +710,19 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 - (void)start {
     if (!_stressWindow) {
         __weak CoastalAppDelegate* target = self;
-        _session->set_snapshot_result_handler([target](host::SnapshotResult result) {
+        auto failures = std::make_shared<std::atomic<std::size_t>>(0);
+        _snapshotFailures = failures;
+        _session->set_snapshot_result_handler([target, failures](host::SnapshotResult result) {
+            const bool failed = result == host::SnapshotResult::SaveFailed ||
+                                result == host::SnapshotResult::LoadFailed;
+            if (failed) failures->fetch_add(1, std::memory_order_relaxed);
             __weak CoastalAppDelegate* owner = target;
-            dispatch_async(dispatch_get_main_queue(), ^{ [owner showSnapshotResult:result]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CoastalAppDelegate* delegate = owner;
+                if (!delegate || delegate->_stopped || !delegate->_window) return;
+                if (failed) ++delegate->_shownSnapshotFailures;
+                [delegate showSnapshotResult:result];
+            });
         });
     }
 #ifdef COASTAL_FIXTURE_REPLAY
@@ -714,6 +771,96 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     [NSRunLoop.mainRunLoop addTimer:_snapshotResultTimer forMode:NSRunLoopCommonModes];
 }
 
+- (BOOL)snapshotPanelIsOpen {
+    return _fileMenu && (_snapshotPanel || _window.attachedSheet);
+}
+
+- (BOOL)canShowSnapshotPanel {
+    return _fileMenu && !_stopped && !_changingWindowMode && _focusAllowed &&
+        _window.isKeyWindow && _window.visible && !_window.miniaturized &&
+        !NSApp.modalWindow && ![self snapshotPanelIsOpen] &&
+        host::interactive_ui_action(true) == host::InitialWindowAction::Show;
+}
+
+- (void)showSnapshotPanelFailure:(host::SnapshotOperation)operation reason:(const char*)reason {
+    const bool save = operation == host::SnapshotOperation::Save;
+    std::cerr << (save ? "CoastalHost save: " : "CoastalHost load: ") << reason << '\n';
+    [self showSnapshotResult:(save ? host::SnapshotResult::SaveFailed : host::SnapshotResult::LoadFailed)];
+}
+
+- (void)restoreGameInputAfterSheet {
+    if (_stopped || [self snapshotPanelIsOpen]) return;
+    if (_window.isKeyWindow) [_window makeFirstResponder:_surface];
+    [self syncPointerConfinement];
+}
+
+- (void)resumeAfterSnapshotPanel {
+    [_surface resetFrameElapsed];
+    _session->set_snapshot_picker_open(false);
+    [self restoreGameInputAfterSheet];
+}
+
+- (void)cancelSnapshotPanel {
+    NSSavePanel* panel = _snapshotPanel;
+    _snapshotPanel = nil;
+    [panel cancel:nil];
+}
+
+- (void)completeSnapshotPanel:(NSSavePanel*)panel
+                   operation:(host::SnapshotOperation)operation
+                     response:(NSModalResponse)response {
+    if (!panel || panel != _snapshotPanel || _stopped) return;
+    _snapshotPanel = nil;
+    if (response == NSModalResponseOK) {
+        NSURL* url = panel.URL;
+        const char* path = url.isFileURL ? url.fileSystemRepresentation : nullptr;
+        if (path) {
+            try {
+                _session->request_snapshot(operation, std::filesystem::path(path));
+            } catch (const std::exception& error) {
+                [self showSnapshotPanelFailure:operation reason:error.what()];
+            }
+        } else {
+            [self showSnapshotPanelFailure:operation reason:"The selected file has no local path."];
+        }
+    }
+    [self resumeAfterSnapshotPanel];
+}
+
+- (void)openSnapshotPanel:(host::SnapshotOperation)operation {
+    if (![self canShowSnapshotPanel]) return;
+    @try {
+        NSSavePanel* panel = make_snapshot_panel(operation);
+        if (!panel) {
+            [self showSnapshotPanelFailure:operation reason:"Could not open the file picker."];
+            return;
+        }
+        _snapshotPanel = panel;
+        [self suspendPointerInput];
+        _session->set_snapshot_picker_open(true);
+        __weak CoastalAppDelegate* target = self;
+        __weak NSSavePanel* activePanel = panel;
+        [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+            [target completeSnapshotPanel:activePanel operation:operation response:response];
+        }];
+    } @catch (NSException* exception) {
+        (void)exception;
+        [self cancelSnapshotPanel];
+        [self resumeAfterSnapshotPanel];
+        [self showSnapshotPanelFailure:operation reason:"The file picker failed."];
+    }
+}
+
+- (IBAction)saveCopy:(id)sender {
+    (void)sender;
+    [self openSnapshotPanel:host::SnapshotOperation::Save];
+}
+
+- (IBAction)loadSavedProgress:(id)sender {
+    (void)sender;
+    [self openSnapshotPanel:host::SnapshotOperation::Load];
+}
+
 - (void)makeInitialWindowKeyIfActive {
     const auto action = host::interactive_ui_action(_initialWindowNeedsKey && !_stopped);
     if (action == host::InitialWindowAction::Wait) return;
@@ -758,16 +905,20 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (BOOL)ownsWindowEvent:(NSEvent*)event {
-    return (event.window == _window || (!event.window && _window.isKeyWindow)) && !NSApp.modalWindow;
+    return (event.window == _window || (!event.window && _window.isKeyWindow)) &&
+        !NSApp.modalWindow && ![self snapshotPanelIsOpen];
 }
 
 - (BOOL)canToggleWindowMode {
     return !_stressWindow && !_stopped && !_changingWindowMode && _window.isKeyWindow &&
-        NSApp.isActive && !NSApp.modalWindow;
+        NSApp.isActive && !NSApp.modalWindow && ![self snapshotPanelIsOpen];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
-    return item != _fullscreenItem || [self canToggleWindowMode];
+    if (item == _fullscreenItem) return [self canToggleWindowMode];
+    if (item.action == @selector(saveCopy:) || item.action == @selector(loadSavedProgress:))
+        return [self canShowSnapshotPanel];
+    return YES;
 }
 
 - (void)toggleWindowMode:(id)sender {
@@ -785,7 +936,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 - (void)syncPointerConfinement {
     [_canvas layoutSubtreeIfNeeded];
     const bool acceptsInput = !_stressWindow && !_stopped && !_changingWindowMode && _focusAllowed &&
-        NSApp.isActive && !NSApp.modalWindow && _window.isKeyWindow && _window.visible &&
+        NSApp.isActive && !NSApp.modalWindow && ![self snapshotPanelIsOpen] && _window.isKeyWindow && _window.visible &&
         !_window.miniaturized && (_window.occlusionState & NSWindowOcclusionStateVisible);
     if (!acceptsInput) {
         if ([_surface pointerConfinementActive] || (!_stressWindow && ![_surface gameInputSuspended]))
@@ -828,7 +979,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     if (![_surface resizeViewport:viewport]) throw std::runtime_error("Could not resize the session frame.");
     [_canvas setViewport:viewport];
     [_canvas layoutSubtreeIfNeeded];
-    if (_window.isKeyWindow) [_window makeFirstResponder:_surface];
+    if (_window.isKeyWindow && ![self snapshotPanelIsOpen]) [_window makeFirstResponder:_surface];
     [_surface updateConstrainedPointer];
     [_surface refreshPointerPosition];
 }
@@ -1027,6 +1178,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     if (_stopped) return;
     _stopped = YES;
     _status = status;
+    [self cancelSnapshotPanel];
     [self clearSnapshotResult];
     [self suspendPointerInput];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(makeInitialWindowKeyIfActive) object:nil];
@@ -1034,6 +1186,21 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _timer = nil;
     [self stopDisplayLink];
     _loop->stop();
+    if (_status == 0) {
+        try {
+            _session->finish_pending_inputs();
+            // A failure whose notification missed the window is still a
+            // failed exit; the runtime logs the underlying storage error.
+            if (_snapshotFailures && _snapshotFailures->load(std::memory_order_relaxed) != _shownSnapshotFailures)
+                _status = 1;
+        } catch (const std::exception& error) {
+            std::cerr << "Coastal Mac Host: " << error.what() << '\n';
+            _status = 1;
+        } catch (...) {
+            std::cerr << "Coastal Mac Host: session shutdown failed.\n";
+            _status = 1;
+        }
+    }
     stop_application(NSApp);
 }
 
@@ -1043,8 +1210,14 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)windowDidBecomeKey:(NSNotification*)notification {
-    [_window makeFirstResponder:_surface];
+    (void)notification;
+    if (![self snapshotPanelIsOpen]) [_window makeFirstResponder:_surface];
     [self syncPointerConfinement];
+}
+
+- (void)windowDidEndSheet:(NSNotification*)notification {
+    (void)notification;
+    [self restoreGameInputAfterSheet];
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification {
@@ -1112,6 +1285,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 
 - (void)detach {
     _stopped = YES;
+    [self cancelSnapshotPanel];
     [self clearSnapshotResult];
 #ifdef COASTAL_FIXTURE_REPLAY
     [_fixtureInputProbe stop];
@@ -1123,6 +1297,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _loop->stop();
     [self suspendPointerInput];
     if (_displayShortcutMonitor) [NSEvent removeMonitor:_displayShortcutMonitor];
+    if (_fileMenu) [NSApp.mainMenu removeItem:_fileMenu];
     _window.delegate = nil;
     _delivery.clear();
     [_window close];

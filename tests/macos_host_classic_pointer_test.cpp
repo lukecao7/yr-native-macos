@@ -49,6 +49,15 @@ std::uint64_t file_identity(const fs::path& path) {
     return record.st_ino;
 }
 
+void advance_frames(Session& session, unsigned count) {
+    const auto deadline = FrameClock::now() + std::chrono::seconds(8);
+    while (count && FrameClock::now() < deadline) {
+        if (session.advance_frame()) --count;
+        else std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    require(count == 0, "The input owner produced the requested frames.");
+}
+
 class Replay {
 public:
     explicit Replay(const fs::path& directory) {
@@ -189,6 +198,93 @@ public:
         require(fs::is_directory(destination), "A failed F5 leaves the blocked destination intact.");
     }
 
+    void check_snapshot_files() const {
+        const auto copies = options_.data_directory / "separate copies";
+        require(fs::create_directory(copies), "Create the named saves directory.");
+        const auto copy = copies / "旅程 Å.snapshot";
+        const auto source = copies / "recover.snapshot";
+        const auto corrupt = copies / "invalid.snapshot";
+        const auto blocked = copies / "blocked.snapshot";
+        const auto after_failure = copies / "after failure.snapshot";
+        const auto after_f9 = copies / "after F9.snapshot";
+        const auto resumed = copies / "resumed.snapshot";
+        require(fs::create_directory(blocked), "A directory blocks replacement.");
+        std::ofstream(corrupt) << "a damaged save";
+        std::string error;
+        auto initial = start;
+        initial.step = 401;
+        auto other = start;
+        other.step = 707;
+        if (!save_world(save_, initial, error) || !save_world(source, other, error) ||
+            !save_world(copy, other, error)) throw std::runtime_error(error);
+        const auto quick_file = file_identity(save_);
+        const auto source_file = file_identity(source);
+        const auto copy_file = file_identity(copy);
+        const auto read_step = [&](const fs::path& path) {
+            auto restored = load_world(path, error);
+            if (!restored) throw std::runtime_error(error);
+            return restored->step;
+        };
+
+        std::mutex mutex;
+        std::vector<SnapshotResult> results;
+        auto runtime = create_session(options_, error);
+        if (!runtime) throw std::runtime_error(error);
+        require(runtime->supports_snapshot_files(), "The regular session accepts snapshot paths.");
+        runtime->set_snapshot_result_handler([&](SnapshotResult result) {
+            std::lock_guard lock(mutex);
+            results.push_back(result);
+        });
+        const auto expect = [&](const std::vector<SnapshotResult>& expected) {
+            const auto deadline = FrameClock::now() + std::chrono::seconds(8);
+            while (FrameClock::now() < deadline) {
+                runtime->advance_frame();
+                {
+                    std::lock_guard lock(mutex);
+                    if (results.size() >= expected.size()) {
+                        require(results == expected, "Snapshot operations reported their actual results in input order.");
+                        results.clear();
+                        return;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            throw std::runtime_error("The snapshot worker did not report all results.");
+        };
+
+        key(*runtime, 101);
+        runtime->set_snapshot_picker_open(true);
+        advance_frames(*runtime, 5);
+        runtime->request_snapshot(SnapshotOperation::Save, copy);
+        runtime->request_snapshot(SnapshotOperation::Load, corrupt);
+        runtime->request_snapshot(SnapshotOperation::Save, blocked);
+        runtime->request_snapshot(SnapshotOperation::Save, after_failure);
+        expect({SnapshotResult::Loaded, SnapshotResult::Saved, SnapshotResult::LoadFailed,
+                SnapshotResult::SaveFailed, SnapshotResult::Saved});
+        require(file_identity(copy) != copy_file && read_step(copy) == initial.step,
+                "The selected file is atomically replaced with the paused state.");
+        require(file_identity(save_) == quick_file && fs::is_directory(blocked) &&
+                read_step(after_failure) == initial.step,
+                "The quick save, blocked destination and active state survive independent copy operations.");
+
+        runtime->request_snapshot(SnapshotOperation::Load, source);
+        key(*runtime, 96);
+        runtime->request_snapshot(SnapshotOperation::Load, copy);
+        key(*runtime, 101);
+        runtime->request_snapshot(SnapshotOperation::Save, after_f9);
+        runtime->set_snapshot_picker_open(false);
+        expect({SnapshotResult::Loaded, SnapshotResult::Saved, SnapshotResult::Loaded,
+                SnapshotResult::Loaded, SnapshotResult::Saved});
+        require(file_identity(source) == source_file && read_step(copy) == initial.step &&
+                read_step(save_) == other.step && read_step(after_f9) == other.step,
+                "A named load resumes its own progress and F5/F9 still use the original quick slot.");
+
+        advance_frames(*runtime, 5);
+        runtime->request_snapshot(SnapshotOperation::Save, resumed);
+        expect({SnapshotResult::Saved});
+        require(read_step(resumed) > other.step, "The simulation steps again after the picker closes.");
+    }
+
     World start;
 private:
     LaunchOptions options_;
@@ -324,8 +420,9 @@ int main(int argc, char** argv) {
         Replay replay(directory);
         check(replay);
         replay.check_save_directory();
+        replay.check_snapshot_files();
         if (argc == 1) fs::remove_all(directory);
-        std::cout << "PASS 19 public 2D pointer checkpoints, live resize, and F9/F5 paths and results\n";
+        std::cout << "PASS 19 public 2D pointer checkpoints, live resize, quick saves and named snapshot files\n";
     } catch (const std::exception& error) {
         std::cerr << "classic_pointer_test: " << error.what() << '\n';
         return 1;

@@ -30,6 +30,20 @@ int main() {
             std::fputs("Expected one Command-H bound to this application.\n", stderr);
             return 1;
         }
+        if ([application.mainMenu itemWithTitle:@"File"]) {
+            std::fputs("Expected the startup menu to omit session-specific save commands.\n", stderr);
+            return 1;
+        }
+        CoastalAppDelegate* target = [CoastalAppDelegate new];
+        NSMenuItem* file = install_file_menu(application, target, @selector(saveCopy:), @selector(loadSavedProgress:));
+        NSMenuItem* save = [file.submenu itemWithTitle:@"Save a Copy…"];
+        NSMenuItem* load = [file.submenu itemWithTitle:@"Load Saved Progress…"];
+        if (file != [application.mainMenu itemWithTitle:@"File"] || file.submenu.numberOfItems != 2 ||
+            save.target != target || save.action != @selector(saveCopy:) || save.keyEquivalent.length ||
+            load.target != target || load.action != @selector(loadSavedProgress:) || load.keyEquivalent.length) {
+            std::fputs("Expected File to register one action each for saving a copy and loading a file.\n", stderr);
+            return 1;
+        }
         return 0;
     }
 }
