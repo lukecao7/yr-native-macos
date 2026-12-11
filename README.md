@@ -216,6 +216,18 @@ F5 和 F9 默认使用数据目录中的 `CoastalHost.snapshot`。资料在只�
 
 运行 `make build/macos_host/classic_pointer_test && ./build/macos_host/classic_pointer_test`，可在无窗口的自制对局中复验鼠标操作、实际移动、F5 保存与 F9 恢复。给测试程序传入一个新的输出目录可保留每次操作对应的存档。
 
+### 在 Apple Silicon 上复验双架构存档
+
+可选回归要求已有 Rosetta、macOS 命令行开发工具和 Python 3.9 或以上版本。从干净的仓库源码目录运行以下命令。脚本会创建新的输出子目录。
+
+```sh
+python3 tests/macos_host_save_interop_test.py "$(mktemp -d)/save-interop"
+```
+
+脚本使用仓库生成的自制地图和规则，分别编译并验证 arm64 和 x86_64 的宿主会话助手。六个独立进程通过普通 F5 和 F9 路径验证连续运行、同架构冷读和双向跨架构冷读。每次在第 36 步保存或恢复，再推进到第 72 步。测试检查玩家生产暂停状态和两步的完整存档字节。每个进程的实际架构、Rosetta 状态、保存结果和失败日志都可从输出目录核对。环境不支持时输出跳过原因并返回 77。
+
+复验使用同一台 Apple Silicon Mac 的无窗口宿主会话。实体 Intel Mac、显卡和窗口交互需要单独验证。
+
 自制 `COASTAL_MAP` 文本地图使用 `.` 平地、`/` 坡道、`=` 高地、`~` 水面、`#` 障碍、`o` 矿点、`a` 至 `h` 是按顺序启用的 2 至 8 个出生格。`coastal_rules.tsv` 保存造价、生命、速度、视野、伤害和生产参数。
 
 公开的 `tests/fixtures/EightHarbors.map` 提供八方自制地图。以 `tests/fixtures` 为数据目录，并传入 `--skirmish-map EightHarbors.map` 即可开局。各方独立结算，最后一方存活时获胜。三方以上使用 v5 存档，两方场景按原记录内容继续使用 v1 至 v4。
