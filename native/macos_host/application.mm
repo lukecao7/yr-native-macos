@@ -597,6 +597,8 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     NSString* _snapshotBaseTitle;
     NSString* _snapshotResultTitle;
     NSTimer* _snapshotResultTimer;
+    std::shared_ptr<std::atomic<std::size_t>> _snapshotFailures;
+    std::size_t _shownSnapshotFailures;
     id _displayShortcutMonitor;
 #ifdef COASTAL_FIXTURE_REPLAY
     CoastalFixtureInputProbe* _fixtureInputProbe;
@@ -709,9 +711,19 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 - (void)start {
     if (!_stressWindow) {
         __weak CoastalAppDelegate* target = self;
-        _session->set_snapshot_result_handler([target](host::SnapshotResult result) {
+        auto failures = std::make_shared<std::atomic<std::size_t>>(0);
+        _snapshotFailures = failures;
+        _session->set_snapshot_result_handler([target, failures](host::SnapshotResult result) {
+            const bool failed = result == host::SnapshotResult::SaveFailed ||
+                                result == host::SnapshotResult::LoadFailed;
+            if (failed) failures->fetch_add(1, std::memory_order_relaxed);
             __weak CoastalAppDelegate* owner = target;
-            dispatch_async(dispatch_get_main_queue(), ^{ [owner showSnapshotResult:result]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CoastalAppDelegate* delegate = owner;
+                if (!delegate || delegate->_stopped || !delegate->_window) return;
+                if (failed) ++delegate->_shownSnapshotFailures;
+                [delegate showSnapshotResult:result];
+            });
         });
     }
 #ifdef COASTAL_FIXTURE_REPLAY
@@ -1209,6 +1221,21 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _timer = nil;
     [self stopDisplayLink];
     _loop->stop();
+    if (_status == 0) {
+        try {
+            _session->finish_pending_inputs();
+            // A failure whose notification missed the window is still a
+            // failed exit; the runtime logs the underlying storage error.
+            if (_snapshotFailures && _snapshotFailures->load(std::memory_order_relaxed) != _shownSnapshotFailures)
+                _status = 1;
+        } catch (const std::exception& error) {
+            std::cerr << "Coastal Mac Host: " << error.what() << '\n';
+            _status = 1;
+        } catch (...) {
+            std::cerr << "Coastal Mac Host: session shutdown failed.\n";
+            _status = 1;
+        }
+    }
     stop_application(NSApp);
 }
 

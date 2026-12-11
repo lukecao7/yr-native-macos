@@ -97,7 +97,7 @@ $(mac_host_fixture_app)/$(mac_host_executable): $(mac_host_fixture_common) $(mac
 	$(CXX) $(CXXFLAGS) $(filter %.o,$^) $(mac_host_frameworks) -framework ImageIO -o $@
 	/usr/bin/codesign --force --sign - $(mac_host_fixture_app)
 
-$(mac_host_obj)/classic_pointer_test: tests/macos_host_classic_pointer_test.cpp $(mac_host_obj)/engine_session.o $(mac_host_obj)/presented_session.o $(rts_lib) build/libnavigation.a $(mac_host_headers) $(rts_headers) | $(mac_host_obj)
+$(mac_host_obj)/classic_pointer_test $(mac_host_obj)/save_interop_test: $(mac_host_obj)/%_test: tests/macos_host_%_test.cpp $(mac_host_obj)/engine_session.o $(mac_host_obj)/presented_session.o $(rts_lib) build/libnavigation.a $(mac_host_headers) $(rts_headers) | $(mac_host_obj)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(mac_host_flags) $(filter %.cpp %.o %.a,$^) -o $@
 
 $(mac_host_obj)/main_signal_test $(mac_host_obj)/application_menu_test: $(mac_host_obj)/%_test: tests/macos_host_%_test.mm $(mac_host_dir)/application.mm $(filter-out $(mac_host_obj)/application.o,$(mac_host_common)) $(mac_host_obj)/engine_session.o $(rts_lib) build/libnavigation.a $(mac_host_headers) $(rts_headers) | $(mac_host_obj)
