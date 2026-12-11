@@ -25,6 +25,7 @@ namespace coastal::macos_host {
 namespace host=coastal::macos_host;
 namespace {
 constexpr std::size_t ready_limit = 2;
+enum class ProducerState { Running, FinishingInputs, Stopping };
 
 void configure_producer_qos()noexcept{
 #if defined(__APPLE__)
@@ -69,9 +70,7 @@ public:
         software_cursor_(session_->has_software_cursor()),
         control_secondary_click_(session_->maps_control_left_to_secondary_click()){}
     ~PresentedSession()override{
-        set_frame_ready_handler({});
-        {std::lock_guard lock(mutex_);stopping_=true;}
-        condition_.notify_all();if(producer_.joinable())producer_.join();
+        stop_producer(false);
         // Diagnostic output must never make destruction terminate the host.
         try{
             std::sort(produce_ns_.begin(),produce_ns_.end());
@@ -111,7 +110,7 @@ public:
                 std::lock_guard lock(mutex_);
                 retired=std::move(ready_handler_);
                 if(retired)retired->active.store(false,std::memory_order_release);
-                if(!stopping_)ready_handler_=std::move(next);
+                if(state_==ProducerState::Running)ready_handler_=std::move(next);
                 if(!ready_.empty())notify=ready_handler_;
             }
             // Also signal frames that predate registration; never call host
@@ -132,6 +131,10 @@ public:
         enqueue([operation, path = std::move(path)](host::Session& session) mutable {
             session.request_snapshot(operation, std::move(path));
         });
+    }
+    void finish_pending_inputs() override {
+        stop_producer(true);
+        if (error_) std::rethrow_exception(error_);
     }
     std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_for_metal()override{
         return terrain_;
@@ -184,18 +187,46 @@ private:
         if(!handler||!handler->active.load(std::memory_order_acquire))return;
         try{handler->callback();}catch(...){fail(std::current_exception());}
     }
+    void stop_producer(bool finish_inputs) {
+        set_frame_ready_handler({});
+        {
+            std::lock_guard lock(mutex_);
+            if (finish_inputs && state_ == ProducerState::Running) {
+                state_ = ProducerState::FinishingInputs;
+                if (!producer_.joinable() && !inputs_.empty())
+                    producer_ = std::thread([this] { produce(); });
+            } else {
+                state_ = ProducerState::Stopping;
+            }
+        }
+        condition_.notify_all();
+        if (producer_.joinable()) producer_.join();
+    }
+
     void fail(std::exception_ptr error)noexcept{
-        std::lock_guard lock(mutex_);error_=error;stopping_=true;condition_.notify_all();
+        {
+            std::lock_guard lock(mutex_);
+            if (!error_) error_ = error;
+            state_ = ProducerState::Stopping;
+        }
+        condition_.notify_all();
     }
     template<class F>void enqueue(F event)noexcept{
-        try{std::lock_guard lock(mutex_);if(!stopping_)inputs_.emplace_back(std::move(event));condition_.notify_all();}
-        catch(...){fail(std::current_exception());}
+        try {
+            {
+                std::lock_guard lock(mutex_);
+                if (state_ != ProducerState::Running) return;
+                inputs_.emplace_back(std::move(event));
+            }
+            condition_.notify_all();
+        } catch (...) { fail(std::current_exception()); }
     }
     std::optional<host::Frame> take(std::span<std::uint8_t> target, host::Viewport viewport = {}){
         std::shared_ptr<Packet> packet;
         {
             std::lock_guard lock(mutex_);
             if(error_)std::rethrow_exception(error_);
+            if (state_ != ProducerState::Running) return std::nullopt;
             if(!producer_.joinable())producer_=std::thread([this]{produce();});
             if(ready_.empty()){++empty_polls_;return std::nullopt;}
             const auto& front = ready_.front();
@@ -226,23 +257,26 @@ private:
             configure_producer_qos();
             auto due=host::FrameClock::now();
             FrameElapsedTime clock;
+            const auto stop_rendering = [&] { return state_ != ProducerState::Running; };
             for(;;){
                 std::deque<std::function<void(host::Session&)>> inputs;
                 std::optional<host::FrameClock::time_point> camera_sample;
                 bool reset_elapsed = false;
+                bool final_input_batch = false;
                 {
                     std::unique_lock lock(mutex_);
                     if(ready_.size()>=ready_limit)++full_waits_;
-                    condition_.wait(lock,[&]{return stopping_||ready_.size()<ready_limit;});
-                    if(stopping_)return;
-                    if (pacing_ == ProducerPacing::RuntimeInterval) {
-                        condition_.wait_until(lock, due, [&]{return stopping_;});
-                        if (stopping_) return;
-                    }
+                    condition_.wait(lock,[&]{return stop_rendering() || ready_.size()<ready_limit;});
+                    if (!stop_rendering() && pacing_ == ProducerPacing::RuntimeInterval)
+                        condition_.wait_until(lock, due, stop_rendering);
+                    if (state_ == ProducerState::Stopping) return;
                     inputs.swap(inputs_);
-                    reset_elapsed = reset_clock_.exchange(false,std::memory_order_acq_rel);
-                    if (reset_elapsed) camera_clock_.reset();
-                    camera_sample = camera_clock_.sample(host::FrameClock::now(), interval_, ready_limit);
+                    final_input_batch = state_ == ProducerState::FinishingInputs;
+                    if (!final_input_batch) {
+                        reset_elapsed = reset_clock_.exchange(false,std::memory_order_acq_rel);
+                        if (reset_elapsed) camera_clock_.reset();
+                        camera_sample = camera_clock_.sample(host::FrameClock::now(), interval_, ready_limit);
+                    }
                 }
                 const auto began=host::FrameClock::now();
                 if (reset_elapsed) {
@@ -250,13 +284,25 @@ private:
                     session_->reset_frame_elapsed();
                 }
                 for(auto& event:inputs)event(*session_);
+                if (final_input_batch) return;
                 const auto current_viewport=session_->viewport();
                 const std::size_t frame_bytes=std::size_t(current_viewport.width)*current_viewport.height*4;
                 std::shared_ptr<Packet> packet;
                 while(!packet){
                     for(const auto& cached:pool_)if(cached.use_count()==1){packet=cached;break;}
                     if(!packet&&pool_.size()<4){packet=std::make_shared<Packet>();pool_.push_back(packet);}
-                    if(!packet){std::unique_lock lock(mutex_);condition_.wait_for(lock,std::chrono::milliseconds(1));if(stopping_)return;}
+                    if (!packet) {
+                        std::unique_lock lock(mutex_);
+                        if (stop_rendering()) break;
+                        condition_.wait_for(lock, std::chrono::milliseconds(1));
+                    }
+                }
+                {
+                    std::lock_guard lock(mutex_);
+                    // A shutdown can arrive while the private input batch is
+                    // executing or while the host holds all available packets.
+                    // Let the next iteration collect any later queued inputs.
+                    if (stop_rendering()) continue;
                 }
                 if(packet->pixels.size()!=frame_bytes)packet->pixels.resize(frame_bytes);
                 // The producer owns simulation and can run ahead of the UI.
@@ -278,7 +324,7 @@ private:
                     ++produced_;
                     std::shared_ptr<ReadyHandler> notify;
                     {
-                        std::lock_guard lock(mutex_);if(stopping_)return;
+                        std::lock_guard lock(mutex_);if(stop_rendering())continue;
                         ready_.push_back(std::move(packet));peak_ready_=std::max(peak_ready_,ready_.size());
                         notify=ready_handler_;
                     }
@@ -287,7 +333,7 @@ private:
                     // An empty frame leaves no FIFO entry for the host to release.
                     // Sleep until input, shutdown, or the runtime's next retry.
                     std::unique_lock lock(mutex_);
-                    condition_.wait_for(lock, interval_, [&]{return stopping_ || !inputs_.empty();});
+                    condition_.wait_for(lock, interval_, [&]{return stop_rendering() || !inputs_.empty();});
                 }
                 if (pacing_ == ProducerPacing::RuntimeInterval) {
                     due += interval_;
@@ -318,7 +364,7 @@ private:
     std::thread producer_;
     std::exception_ptr error_;
     std::shared_ptr<ReadyHandler> ready_handler_;
-    bool stopping_=false;
+    ProducerState state_ = ProducerState::Running;
 };
 }
 std::unique_ptr<host::Session> make_presented_session(std::unique_ptr<host::Session> session){

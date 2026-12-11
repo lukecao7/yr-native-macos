@@ -140,6 +140,11 @@ public:
     virtual bool supports_snapshot_files() const noexcept { return false; }
     virtual void set_snapshot_picker_open(bool) noexcept {}
     virtual void request_snapshot(SnapshotOperation, std::filesystem::path) noexcept {}
+    // Normal shutdown on the host thread. Stop accepting work and finish any
+    // queued inputs on their owner, including snapshot result callbacks. This
+    // does not produce frames, and may rethrow a worker failure. Use ordinary
+    // destruction when abandoning work after an error.
+    virtual void finish_pending_inputs() {}
     virtual void pointer_event(PointerEvent event) noexcept = 0;
     virtual void scroll_event(ScrollEvent) noexcept {}
     virtual void key_event(KeyEvent) noexcept {}

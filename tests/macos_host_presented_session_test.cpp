@@ -125,6 +125,161 @@ void producer_error(){
     try{(void)wait_frame(*session);}catch(const std::runtime_error& error){forwarded=std::string(error.what())=="synthetic frame failure";}
     require(forwarded,"producer exception was lost or escaped its thread");
 }
+class SnapshotSession final : public host::Session {
+public:
+    struct History {
+        std::vector<std::string> inputs;
+        std::vector<host::SnapshotResult> results;
+        std::uint64_t frames = 0;
+        std::thread::id input_thread;
+    };
+
+    SnapshotSession(History& history, std::shared_ptr<Control> gate = {})
+        : history_(history), gate_(std::move(gate)) {}
+
+    host::Viewport viewport() const noexcept override { return {1, 1}; }
+    host::FrameClock::duration frame_interval() const noexcept override { return 2ms; }
+    void pointer_event(host::PointerEvent) noexcept override {}
+    bool supports_snapshot_files() const noexcept override { return true; }
+    void set_snapshot_result_handler(SnapshotResultHandler handler) noexcept override {
+        result_ = std::move(handler);
+    }
+    void key_event(host::KeyEvent event) noexcept override {
+        history_.input_thread = std::this_thread::get_id();
+        history_.inputs.emplace_back(event.characters);
+        if (event.characters == "pause") {
+            std::unique_lock lock(gate_->mutex);
+            gate_->entered = true;
+            gate_->changed.notify_all();
+            gate_->changed.wait(lock, [&] { return gate_->released; });
+        } else if (event.characters == "quick" && result_) {
+            result_(host::SnapshotResult::Saved);
+        }
+    }
+    void request_snapshot(host::SnapshotOperation operation, std::filesystem::path path) noexcept override {
+        history_.inputs.push_back(path.string());
+        if (!result_) return;
+        if (operation == host::SnapshotOperation::Load) result_(host::SnapshotResult::Loaded);
+        else if (path == "blocked") result_(host::SnapshotResult::SaveFailed);
+        else result_(host::SnapshotResult::Saved);
+    }
+    std::optional<host::Frame> advance_frame() override {
+        return host::Frame{{history_.frames++, 1, false}, pixels_};
+    }
+
+private:
+    History& history_;
+    std::shared_ptr<Control> gate_;
+    SnapshotResultHandler result_;
+    std::array<std::uint8_t, 4> pixels_{};
+};
+
+void send_key(host::Session& session, std::string_view characters) {
+    session.key_event({host::KeyEvent::Phase::Down, 0, 0, false, characters, characters});
+}
+
+void finish_inputs_before_first_frame() {
+    SnapshotSession::History history;
+    auto session = host::make_presented_session(std::make_unique<SnapshotSession>(history));
+    session->set_snapshot_result_handler([&](host::SnapshotResult result) { history.results.push_back(result); });
+    send_key(*session, "quick");
+    session->request_snapshot(host::SnapshotOperation::Load, "load");
+    session->request_snapshot(host::SnapshotOperation::Save, "blocked");
+    session->finish_pending_inputs();
+    require(history.inputs == std::vector<std::string>{"quick", "load", "blocked"},
+            "An unstarted producer lost the input order");
+    require(history.results == std::vector{host::SnapshotResult::Saved, host::SnapshotResult::Loaded,
+                                           host::SnapshotResult::SaveFailed},
+            "Finishing inputs lost or changed actual snapshot outcomes");
+    require(history.input_thread != std::this_thread::get_id() && history.frames == 0,
+            "Finishing must use the input owner and must not render a frame");
+    send_key(*session, "rejected");
+    require(!session->advance_frame(), "A finished producer must not restart");
+    session->finish_pending_inputs();
+    require(history.inputs.size() == 3, "A finished producer ran more inputs");
+
+    auto unused = host::make_presented_session(std::make_unique<SnapshotSession>(history));
+    unused->finish_pending_inputs();
+    require(history.frames == 0, "Finishing an unused session must remain frame-free");
+}
+
+void finish_inputs_with_full_ready_frames() {
+    SnapshotSession::History history;
+    std::promise<void> filled;
+    auto ready = filled.get_future();
+    std::size_t notifications = 0;
+    auto session = host::make_presented_session(std::make_unique<SnapshotSession>(history));
+    session->set_frame_ready_handler([&] { if (++notifications == 2) filled.set_value(); });
+    (void)session->advance_frame();
+    require(ready.wait_for(2s) == std::future_status::ready, "The ready queue did not fill");
+    session->set_snapshot_result_handler([&](host::SnapshotResult result) { history.results.push_back(result); });
+    session->request_snapshot(host::SnapshotOperation::Save, "named");
+    send_key(*session, "quick");
+    session->finish_pending_inputs();
+    require(history.frames == 2 && notifications == 2, "Finishing inputs published an extra frame");
+    require(history.inputs == std::vector<std::string>{"named", "quick"} &&
+            history.results == std::vector(2, host::SnapshotResult::Saved),
+            "A full ready queue lost or reordered accepted saves");
+}
+
+void finish_inputs_with_worker_batch_and_retained_frames() {
+    SnapshotSession::History history;
+    std::promise<void> filled;
+    auto ready = filled.get_future();
+    std::size_t notifications = 0;
+    auto gate = std::make_shared<Control>();
+    auto session = host::make_presented_session(std::make_unique<SnapshotSession>(history, gate),
+                                               host::ProducerPacing::WallClockBackpressure);
+    ReleaseOnExit release{gate};
+    session->set_frame_ready_handler([&] { if (++notifications == 4) filled.set_value(); });
+    const auto first = wait_frame(*session);
+    const auto second = wait_frame(*session);
+    require(ready.wait_for(2s) == std::future_status::ready, "Four owned frames were not published");
+
+    send_key(*session, "pause");
+    session->request_snapshot(host::SnapshotOperation::Save, "private");
+    const auto third = wait_frame(*session);
+    {
+        std::unique_lock lock(gate->mutex);
+        require(gate->changed.wait_for(lock, 2s, [&] { return gate->entered; }),
+                "The producer did not take the first input batch");
+    }
+    session->request_snapshot(host::SnapshotOperation::Load, "later");
+    {
+        std::lock_guard lock(gate->mutex);
+        gate->released = true;
+        gate->changed.notify_all();
+    }
+    // All four frame packets remain owned by either the test or the ready queue.
+    session->finish_pending_inputs();
+    require(history.frames == 4 && first.rgba.size() == 4 && second.rgba.size() == 4 && third.rgba.size() == 4,
+            "Finishing inputs waited for or invalidated retained frame packets");
+    require(history.inputs == std::vector<std::string>{"pause", "private", "later"},
+            "Finishing lost or reordered the private and later input batches");
+}
+
+void failed_producer_does_not_finish_queued_inputs() {
+    auto state = std::make_shared<Control>();
+    state->fail_frame = true;
+    auto session = host::make_presented_session(std::make_unique<Fake>(state));
+    ReleaseOnExit release{state};
+    (void)session->advance_frame();
+    {
+        std::unique_lock lock(state->mutex);
+        require(state->changed.wait_for(lock, 2s, [&] { return state->entered; }), "The failing frame did not start");
+        send_key(*session, "discard");
+        state->released = true;
+        state->changed.notify_all();
+    }
+    bool forwarded = false;
+    try {
+        session->finish_pending_inputs();
+    } catch (const std::runtime_error& error) {
+        forwarded = std::string_view(error.what()) == "synthetic frame failure";
+    }
+    require(forwarded && state->key.empty(), "Shutdown lost a producer error or replayed queued input after it");
+}
+
 void elapsed_time_belongs_to_the_producer() {
     auto state=std::make_shared<Control>();
     state->released=true;
@@ -521,10 +676,12 @@ void diagnostic_failure(){
 int main(){try{
     high_dpi_match_geometry();live_drawable_geometry();input_and_equal_area_rasters_follow_resize();
     immutable_frames_and_inputs();borrowed_target_frames();producer_error();
+    finish_inputs_before_first_frame();finish_inputs_with_full_ready_frames();
+    finish_inputs_with_worker_batch_and_retained_frames();failed_producer_does_not_finish_queued_inputs();
     elapsed_time_belongs_to_the_producer();wall_clock_backpressure();empty_wall_clock_session_waits_for_input();
     display_camera_samples_follow_fifo_slots();camera_clock_belongs_to_the_default_presented_session();
     revoked_handler_does_not_receive_a_later_publication();queued_ready_notifications_do_not_retain_a_closed_host();
     dynamic_viewport_resize_tracks_fifo();diagnostic_failure();
-    std::cout<<"MAC_HOST_PRESENTED_SESSION_PASS nonblocking=true immutablePixels=true immutableScene=true inputsOwned=true sequential=true cleanJoin=true borrowedTarget=true cachedTerrain=true forwardedError=true diagnosticNoThrow=true wallFifo=true emptyWait=true inputWake=true readyNotification=true handlerRevoked=true lateHostCallbackSafe=true cameraFifoClock=true\n";
+    std::cout<<"MAC_HOST_PRESENTED_SESSION_PASS nonblocking=true immutablePixels=true immutableScene=true inputsOwned=true sequential=true cleanJoin=true borrowedTarget=true cachedTerrain=true forwardedError=true diagnosticNoThrow=true wallFifo=true emptyWait=true inputWake=true readyNotification=true handlerRevoked=true lateHostCallbackSafe=true cameraFifoClock=true pendingInputOrder=true noShutdownFrames=true failureStopsInput=true\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
