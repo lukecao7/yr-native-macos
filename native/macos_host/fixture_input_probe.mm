@@ -39,7 +39,8 @@ struct WindowSample {
     bool hidden, ordered, active, key, first, suspended, modal, visible;
 
     bool focused() const { return active && key && first && !suspended && !modal && visible; }
-    bool foreground() const { return focused() && !hidden && ordered && frontmost == pid; }
+    bool owns_foreground() const { return active && key && first && !modal && !hidden && ordered && frontmost == pid; }
+    bool foreground() const { return owns_foreground() && !suspended && visible; }
     bool fully_hidden() const { return hidden && !ordered && !active && !key && !visible && frontmost != pid; }
 };
 
@@ -139,7 +140,7 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
     NSInteger _number;
     unsigned _display, _focus;
     CoastalFixturePresentedDrawable _presentedDrawable;
-    bool _hideAndRestore, _didHide, _didUnhide;
+    bool _hideAndRestore, _didHide, _didUnhide, _sawRestoredFocus;
     Transition _transition;
     double _hiddenSince, _restoredSince;
 }
@@ -233,10 +234,18 @@ void record_color_key(std::uint64_t generation, unsigned key_code) noexcept {
         return;
     }
     if (!_didUnhide || sample.display != _display || !sample.foreground()) {
-        if (_restoredSince) [self failWindowChange];
+        if (_sawRestoredFocus) {
+            // AppKit can briefly suspend or occlude the same frontmost window while unhide settles.
+            if (_didUnhide && sample.display == _display && sample.owns_foreground()) {
+                _restoredSince = _stableSince = 0;
+            } else {
+                [self failWindowChange];
+            }
+        }
         return;
     }
     if (!_restoredSince) {
+        _sawRestoredFocus = true;
         _restoredSince = _stableSince = sample.time;
         record_restore_state("restored", sample);
         return;

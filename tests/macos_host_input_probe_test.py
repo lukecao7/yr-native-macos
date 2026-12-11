@@ -1,9 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Offline checks for the optional drawable comparison evidence."""
+"""Offline checks for input probe evidence."""
 
+from dataclasses import replace
 import unittest
 
-from macos_host_input_probe import read_drawable_comparison
+from macos_host_input_probe import RestoreState, read_drawable_comparison, restore_focus_starts
+
+
+class RestoreFocusTest(unittest.TestCase):
+    def setUp(self):
+        self.ready = RestoreState.read("poll 1.000000000 42 7 1 0 0 640 508 0 1 1 1 1 0 0 1 42")
+
+    def test_same_foreground_window_restarts_after_visibility_dips(self):
+        interrupted = replace(self.ready, time=1_020_000_000, suspended=True, visible=False)
+        recovered = replace(self.ready, time=1_050_000_000)
+        stable = replace(self.ready, time=1_850_000_000)
+        self.assertEqual(restore_focus_starts([self.ready, interrupted, recovered, stable], 900_000_000, 1),
+                         [1_000_000_000, 1_050_000_000])
+
+    def test_new_owner_or_display_during_restart_is_rejected(self):
+        interrupted = replace(self.ready, time=1_020_000_000, visible=False)
+        for changed in (replace(self.ready, frontmost=43), replace(self.ready, display=2)):
+            with self.subTest(changed=changed):
+                with self.assertRaisesRegex(ValueError, "lost frontmost window or display ownership"):
+                    restore_focus_starts([self.ready, interrupted, replace(changed, time=1_030_000_000)], 900_000_000, 1)
 
 
 class DrawableComparisonTest(unittest.TestCase):

@@ -24,7 +24,7 @@ DRAWABLE_RECORDS = ("FIXTURE_DRAWABLE_CONFIG", "FIXTURE_DRAWABLE_FINAL", "FIXTUR
 STARTUP_STAGES = ("main-entry", "opening-generated-session", "creating-appkit", "appkit-created",
                   "before-event-loop", "startup-active", "window-delegate-installed", "space-queued",
                   "event-loop-returned")
-RESTORE_STAGES = ("hide-request", "did-hide", "restore-request", "did-unhide", "restored")
+RESTORE_STAGES = ("hide-request", "did-hide", "restore-request", "did-unhide")
 HIDDEN_NS = 150_000_000
 STABLE_NS = 800_000_000
 
@@ -122,21 +122,43 @@ class RestoreState:
                    tuple(map(float, (x, y, width, height))), *(value == "1" for value in flags),
                    int(frontmost))
 
-    def foreground(self):
+    def owns_foreground(self):
         return (self.frontmost == self.pid and not self.hidden and self.ordered and self.active
-                and self.key and self.first and not self.suspended and not self.modal and self.visible)
+                and self.key and self.first and not self.modal)
+
+    def foreground(self):
+        return self.owns_foreground() and not self.suspended and self.visible
 
     def fully_hidden(self):
         return (self.frontmost != self.pid and self.hidden and not self.ordered
                 and not self.active and not self.key and not self.visible)
 
 
+def restore_focus_starts(polls, unhidden_at, display):
+    starts = []
+    was_ready = False
+    for state in polls:
+        if state.time < unhidden_at:
+            continue
+        same_foreground = state.display == display and state.owns_foreground()
+        require(not starts or same_foreground, "The fixture lost frontmost window or display ownership after unhide")
+        ready = same_foreground and state.foreground()
+        if ready and not was_ready:
+            starts.append(state.time)
+        was_ready = ready
+    return starts
+
+
 def verify_restore(rows, one, draws, pid, window, display, geometry, stable, begin, exit_at, first_changed):
     states = [RestoreState.read(row) for row in rows("FIXTURE_RESTORE_STATE")]
     stages = [state for state in states if state.stage != "poll"]
-    require(tuple(state.stage for state in stages) == RESTORE_STAGES,
+    milestones = len(RESTORE_STAGES)
+    restorations = stages[milestones:]
+    require(tuple(state.stage for state in stages[:milestones]) == RESTORE_STAGES and restorations
+            and all(state.stage == "restored" for state in restorations),
             "Expected one AppKit hide, unhide and focused restoration in order")
-    hide, did_hide, restore, did_unhide, restored = stages
+    hide, did_hide, restore, did_unhide = stages[:milestones]
+    restored = restorations[-1]
     require(0 < hide.time < did_hide.time < restore.time < did_unhide.time < restored.time == stable
             and hide.foreground() and hide.display == display and restore.fully_hidden(),
             "Hide and restore actions disagree with the AppKit notifications or focus samples")
@@ -147,6 +169,9 @@ def verify_restore(rows, one, draws, pid, window, display, geometry, stable, beg
             "The fixture changed process, window, placement or display during hide and restore")
 
     polls = [state for state in states if state.stage == "poll"]
+    require([state.time for state in restorations] == restore_focus_starts(polls, did_unhide.time, display)
+            and all(state.foreground() and state.display == display for state in restorations),
+            "Restored focus markers disagree with sampled windows")
     hidden_samples = [state for state in polls if did_hide.time <= state.time <= restore.time]
     hidden = next((state for state in hidden_samples if state.fully_hidden()), None)
     require(hidden is not None and restore.time - hidden.time >= HIDDEN_NS
