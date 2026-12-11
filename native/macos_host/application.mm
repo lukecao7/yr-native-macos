@@ -13,6 +13,7 @@
 #include "viewport_geometry.h"
 
 #ifdef COASTAL_FIXTURE_REPLAY
+#include "fixture_input_probe.h"
 #include "script_replay.h"
 #endif
 
@@ -540,6 +541,9 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     CoastalFrameView* _surface;
     NSMenuItem* _fullscreenItem;
     id _displayShortcutMonitor;
+#ifdef COASTAL_FIXTURE_REPLAY
+    CoastalFixtureInputProbe* _fixtureInputProbe;
+#endif
     BOOL _stressWindow, _initiallyFull, _persistWindowMode, _changingWindowMode, _focusAllowed;
     NSTimer* _timer;
     CVDisplayLinkRef _displayLink;
@@ -643,6 +647,11 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)start {
+#ifdef COASTAL_FIXTURE_REPLAY
+    if (host::fixture_input::enabled()) {
+        _fixtureInputProbe = [[CoastalFixtureInputProbe alloc] initWithWindow:_window view:_surface];
+    }
+#endif
     _initialWindowNeedsKey = YES;
     [self publishDisplayMetrics];
     [self makeInitialWindowKeyIfActive];
@@ -1044,6 +1053,9 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 
 - (void)detach {
     _stopped = YES;
+#ifdef COASTAL_FIXTURE_REPLAY
+    [_fixtureInputProbe stop];
+#endif
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(makeInitialWindowKeyIfActive) object:nil];
     [_timer invalidate];
     _timer = nil;
@@ -1070,6 +1082,9 @@ int main(int argc, char** argv) {
     const auto launchedAt = host::FrameClock::now();
     @autoreleasepool {
         try {
+#ifdef COASTAL_FIXTURE_REPLAY
+            if (host::fixture_input::enabled()) host::fixture_input::record_launch();
+#endif
             std::vector<std::string_view> arguments(argv + 1, argv + argc);
             std::string error;
 #ifdef COASTAL_FIXTURE_REPLAY
@@ -1090,6 +1105,11 @@ int main(int argc, char** argv) {
             }
 
 #ifdef COASTAL_FIXTURE_REPLAY
+            if (host::fixture_input::enabled() &&
+                (options->data_directory.empty() || options->fullscreen != false ||
+                 options->stress || !options->script_file.empty())) {
+                return startup_error("The fixture input probe requires --data-dir and --windowed.");
+            }
             if (!options->script_file.empty()) {
                 auto directory = host::validate_data_directory(options->data_directory, error);
                 if (!directory) return startup_error(error);
@@ -1184,6 +1204,16 @@ int main(int argc, char** argv) {
                 [[CoastalStartupDelegate alloc] initWithAttempt:attemptStartup];
             application.delegate = startup;
             [startup scheduleAttempt:0];
+#ifdef COASTAL_FIXTURE_REPLAY
+            if (host::fixture_input::enabled()) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+#pragma clang diagnostic pop
+                });
+            }
+#endif
             std::optional<host::MetalMetrics> metal;
             @try {
                 [application run];

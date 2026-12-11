@@ -110,6 +110,22 @@ export COASTAL_PRESENTED_TRACE="$fixture_dir/long-times.json"
 export COASTAL_PRESENTED_TRACE_TIMES_ONLY=1
 ```
 
+### 测量自制窗口的单次应用内输入
+
+在已登录桌面的 Mac 上，从仓库根目录运行以下命令。夹具请求切到前台，窗口稳定后向自己的 AppKit 队列投递一对空格按下和抬起，约一秒后自行退出。若应用未自动切到前台，可从程序坞选中夹具，随后保持同一窗口和显示器。
+
+```sh
+make -j1 macos-host-fixture
+/usr/bin/codesign --verify --strict build/CoastalHostFixture.app
+probe_parent=$(mktemp -d)
+python3 -B tests/macos_host_input_probe.py run "$probe_parent/sample"
+python3 -B tests/macos_host_input_probe.py verify "$probe_parent/sample"
+```
+
+`run` 生成自制资料，保留进程退出状态、应用日志和逐个 drawable 的 Metal 时间。每次运行用新目录。`verify` 可离线重跑，核对进程正常退出、进程编号一致，以及日志和 Metal 记录是否与退出时保存的 SHA-256 一致。同一随机事件标记依次出现在入队、本地监视、输入视图和换色回调，随后用帧号将源帧中采样到的换色像素与对应 drawable 的 Metal 呈现时间关联起来。夹具每 25 毫秒采样一次窗口焦点、位置和显示器。若更早提交的换色帧缺少有效呈现时间，校验以错误退出。
+
+`enqueueToPresentationMs` 的两个值分别从入队返回和开始计时，到首次有效呈现换色帧为止。结果只覆盖本夹具的一次应用内合成输入，系统键盘路径和玩家端到端延迟需要各自测量。诊断默认关闭，由 `run` 只对这次夹具进程开启，无需辅助功能权限。
+
 ### 无窗口回放自制测试会话
 
 `make macos-host-script-replay-test` 使用同一套自制测试数据，核对脚本文件和标准输入得到的帧序号与 PNG。回放只在 `CoastalHostFixture.app` 可用。宿主直接向测试会话传递输入，在指定帧写出光栅图，整个过程无需打开窗口或移动桌面指针。保留上文生成的 `fixture_dir`，为每次回放指定一个尚未创建的输出子目录。
