@@ -617,6 +617,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     std::uint64_t _readyWakeups, _ignoredReadySignals, _fallbackRetries;
     BOOL _usesReadyNotifications;
     BOOL _usedDisplayLink, _timerFallback;
+    BOOL _snapshotPresentationPaused;
     BOOL _stopped;
     BOOL _initialWindowNeedsKey;
     int _status;
@@ -797,6 +798,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 - (void)resumeAfterSnapshotPanel {
     [_surface resetFrameElapsed];
     _session->set_snapshot_picker_open(false);
+    [self resumeSnapshotPresentation];
     [self restoreGameInputAfterSheet];
 }
 
@@ -838,6 +840,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
         _snapshotPanel = panel;
         [self suspendPointerInput];
         _session->set_snapshot_picker_open(true);
+        [self pauseSnapshotPresentation];
         __weak CoastalAppDelegate* target = self;
         __weak NSSavePanel* activePanel = panel;
         [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
@@ -1072,6 +1075,36 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     [self stopDisplayLink];
 }
 
+- (void)pauseSnapshotPresentation {
+    _snapshotPresentationPaused = YES;
+    [_timer invalidate];
+    _timer = nil;
+    if (!_displayLink) return;
+
+    // Keep the last image and queued commits. The full simulation queue can
+    // sleep until presentation drains it again.
+    _displayState->active.store(false, std::memory_order_release);
+    _displayState->waiting_for_frame.store(false, std::memory_order_release);
+    CVDisplayLinkStop(_displayLink);
+    // A queued main-thread signal may run after a very quick dismissal.
+    // It may use a new pulse, but it must not reuse a pre-sheet timestamp.
+    _displayState->output_host_time.store(0, std::memory_order_release);
+}
+
+- (void)resumeSnapshotPresentation {
+    if (!_snapshotPresentationPaused || _stopped) return;
+    _snapshotPresentationPaused = NO;
+    // A presentation frees space for the worker to process the ordered file
+    // operation and resume the simulation, even if its queue was full.
+    if (_displayLink) {
+        _displayState->active.store(true, std::memory_order_release);
+        if (CVDisplayLinkStart(_displayLink) == kCVReturnSuccess) return;
+        [self stopDisplayLink];
+        _timerFallback = YES;
+    }
+    [self scheduleFrame];
+}
+
 - (void)driveDisplayPulse:(std::uint64_t)outputHostTime {
     if (_stopped || !_displayLink) return;
     ++_mainPulses;
@@ -1102,6 +1135,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)scheduleFrame {
+    if (_stopped || _snapshotPresentationPaused) return;
     const auto wait = std::chrono::duration<double>(_loop->next_due() - host::FrameClock::now()).count();
     _timer = [NSTimer timerWithTimeInterval:std::max(0.000001, wait) target:self
                                    selector:@selector(driveFrame:) userInfo:nil repeats:NO];
@@ -1121,6 +1155,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)renderFrameForDisplay:(std::uint64_t)outputHostTime {
+    if (_stopped || _snapshotPresentationPaused) return;
     @autoreleasepool {
         try {
             [self syncPointerConfinement];
