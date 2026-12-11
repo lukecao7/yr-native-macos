@@ -6,6 +6,11 @@
 #include "presented_frame_bursts.h"
 #include "viewport_geometry.h"
 
+#ifdef COASTAL_FIXTURE_REPLAY
+#include "fixture_input_probe.h"
+#include <cstdio>
+#endif
+
 #import <CoreGraphics/CoreGraphics.h>
 #import <Metal/Metal.h>
 
@@ -324,6 +329,9 @@ private:
     BOOL _finished;
     BOOL _traceDrawables;
     std::string _presentedTracePath;
+#ifdef COASTAL_FIXTURE_REPLAY
+    unsigned _fixtureDrawableLimit;
+#endif
 }
 
 - (instancetype)initWithViewport:(host::Viewport)viewport {
@@ -363,7 +371,21 @@ private:
         _layer.device = device;
         _layer.pixelFormat = drawable_format;
         _layer.framebufferOnly = YES;
+#ifdef COASTAL_FIXTURE_REPLAY
+        _fixtureDrawableLimit = host::fixture_input::maximum_drawables();
+        _layer.maximumDrawableCount = _fixtureDrawableLimit ? _fixtureDrawableLimit : buffer_count;
+        if (_fixtureDrawableLimit) {
+            const auto adopted = _layer.maximumDrawableCount;
+            std::fprintf(stdout, "FIXTURE_DRAWABLE_CONFIG %u %lu %zu %zu %llu %d %d\n", _fixtureDrawableLimit,
+                         static_cast<unsigned long>(adopted), _buffers.size(), buffer_count,
+                         static_cast<unsigned long long>(device.registryID),
+                         _layer.displaySyncEnabled != NO, _layer.presentsWithTransaction != NO);
+            std::fflush(stdout);
+            if (adopted != _fixtureDrawableLimit) throw std::runtime_error("Metal drawable count differs from requested");
+        }
+#else
         _layer.maximumDrawableCount = buffer_count;
+#endif
         _layer.drawableSize = CGSizeMake(viewport.width, viewport.height);
         // Frame bytes are already sRGB encoded. Both texture formats are plain
         // unorm so Metal preserves the values and Core Animation matches colors.
@@ -595,6 +617,15 @@ private:
 }
 
 - (void)finish {
+#ifdef COASTAL_FIXTURE_REPLAY
+    if (!_finished && _fixtureDrawableLimit) {
+        const auto size = _layer.drawableSize;
+        std::fprintf(stdout, "FIXTURE_DRAWABLE_FINAL %lu %.0f %.0f %d %d\n",
+                     static_cast<unsigned long>(_layer.maximumDrawableCount), size.width, size.height,
+                     _layer.displaySyncEnabled != NO, _layer.presentsWithTransaction != NO);
+        std::fflush(stdout);
+    }
+#endif
     _finished = YES;
     _pendingDisplay.reset();
     for (auto& buffer : _buffers) {

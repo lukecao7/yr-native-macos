@@ -141,7 +141,21 @@ python3 -B tests/macos_host_input_probe.py run "$probe_parent/restored" --hide-a
 python3 -B tests/macos_host_input_probe.py verify "$probe_parent/restored" --hide-and-restore
 ```
 
-离线校验用源帧号核对颜色，用 Metal 提交序号核对呈现记录。原始日志保留 AppKit 状态采样，校验报告给出恢复后的基线和首次换色呈现。焦点与可见性结论限于已记录的采样点。输入耗时沿用上文的应用内入队口径，隐藏与恢复发生在计时开始前。
+离线校验用源帧号核对颜色，用 Metal 提交序号核对呈现记录。若同一前台窗口和显示器在恢复过程中短暂出现不可见或输入暂停，夹具从下一次满足全部条件的采样点重新计满 800 毫秒。原始日志保留每次重新计时及其 AppKit 状态，校验报告给出最终恢复基线和首次换色呈现。焦点与可见性结论限于已记录的采样点。输入耗时沿用上文的应用内入队口径，隐藏与恢复发生在计时开始前。
+
+### 对照同一自制窗口的 Metal 显示缓冲上限
+
+沿用上文编译和验签得到的同一个夹具。`--maximum-drawables` 接受 `2` 或 `3`，只设置自制夹具的 Metal 图层上限。CPU 像素缓冲和命令队列容量均为三个。保持同一台 Mac、同一显示器及显示模式，每次独立启动用新目录。
+
+```sh
+comparison_parent=$(mktemp -d)
+python3 -B tests/macos_host_input_probe.py run "$comparison_parent/run01" --maximum-drawables 2
+python3 -B tests/macos_host_input_probe.py verify "$comparison_parent/run01" --maximum-drawables 2
+python3 -B tests/macos_host_input_probe.py run "$comparison_parent/run02" --maximum-drawables 3
+python3 -B tests/macos_host_input_probe.py verify "$comparison_parent/run02" --maximum-drawables 3
+```
+
+预先列好顺序，交替用 `2 → 3` 和 `3 → 2` 组成配对。保留每次启动的目录和失败原始日志，继续使用下一个预定编号。每对核对程序及自制数据指纹、窗口位置与尺寸、显示器、分辨率、缩放、显示时钟及 Metal 设备。`drawableComparison` 给出启动时和退出时实际采用的图层上限，以及同一首次换色帧从 GPU 结束到实际呈现的 `gpuEndToPresentedMs`。入队区间仍从 `enqueueToPresentationMs` 读取。比较恢复后输入时，两组均在启动和校验命令中加 `--hide-and-restore`，校验会同时检查恢复路径和图层记录。
 
 ### 无窗口回放自制测试会话
 

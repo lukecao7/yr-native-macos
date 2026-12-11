@@ -6,6 +6,7 @@
 namespace coastal::macos_host::fixture_input {
 
 bool enabled() noexcept;
+unsigned maximum_drawables();
 void record_color_key(std::uint64_t generation, unsigned key_code) noexcept;
 
 }  // namespace coastal::macos_host::fixture_input
