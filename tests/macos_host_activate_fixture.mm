@@ -75,12 +75,12 @@ int main(int argc, const char** argv) {
                 current.pbi_start_tvusec != birth.pbi_start_tvusec) {
                 return failure(restoring, pid, "The fixture process identity changed.");
             }
-            if (app && !app.terminated && app.activationPolicy == NSApplicationActivationPolicyRegular) {
+            if (app && !app.terminated && app.activationPolicy == NSApplicationActivationPolicyRegular &&
+                (!restoring || !app.hidden)) {
                 if (![app.bundleIdentifier isEqualToString:@"org.coastalcommand.host-fixture"] ||
                     ![canonical_path(app.executableURL.path) isEqualToString:executable]) {
                     return failure(restoring, pid, "The registered app identity differs from the fixture.");
                 }
-                if (restoring && app.hidden) return failure(restoring, pid, "The fixture is still hidden.");
                 const auto observing = restoring ? CACurrentMediaTime() : 0.;
                 if (app.active && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) {
                     return success(restoring, "already-active", pid, observing);
@@ -96,6 +96,7 @@ int main(int argc, const char** argv) {
             }
             [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         } while (std::chrono::steady_clock::now() < deadline);
-        return failure(restoring, pid, "The fixture did not register as a regular app within four seconds.");
+        return failure(restoring, pid, restoring ? "The restored fixture did not become visible within four seconds."
+                                              : "The fixture did not register as a regular app within four seconds.");
     }
 }
