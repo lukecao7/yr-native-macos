@@ -11,10 +11,12 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace coastal::macos_host;
 using namespace coastal::rts;
@@ -146,20 +148,45 @@ public:
         const auto legacy_file = file_identity(save_);
         const auto custom_file = file_identity(custom_save);
 
-        auto runtime = create_session(configured, error);
-        if (!runtime) throw std::runtime_error(error);
-        key(*runtime, 101); // Read the selected directory before any simulation ticks.
-        key(*runtime, 96); // Write the loaded state back through the same session.
-        const auto deadline = FrameClock::now() + std::chrono::seconds(8);
-        while (file_identity(custom_save) == custom_file && FrameClock::now() < deadline) {
-            runtime->advance_frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
+        const auto check_results = [&](const LaunchOptions& launch, const std::vector<SnapshotResult>& expected) {
+            std::mutex mutex;
+            std::vector<SnapshotResult> results;
+            auto runtime = create_session(launch, error);
+            if (!runtime) throw std::runtime_error(error);
+            runtime->set_snapshot_result_handler([&](SnapshotResult result) {
+                std::lock_guard lock(mutex);
+                results.push_back(result);
+            });
+            runtime->key_event({KeyEvent::Phase::Down, 96, 0, true, {}, {}});
+            runtime->key_event({KeyEvent::Phase::Up, 101, 0, false, {}, {}});
+            key(*runtime, 101); // Read before any simulation ticks.
+            key(*runtime, 96); // Write the loaded state back through the same session.
+            const auto deadline = FrameClock::now() + std::chrono::seconds(8);
+            while (FrameClock::now() < deadline) {
+                runtime->advance_frame();
+                {
+                    std::lock_guard lock(mutex);
+                    if (results.size() >= expected.size()) break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            runtime.reset();
+            require(results == expected, "F9 and F5 report their actual results in input order.");
+        };
+
+        check_results(configured, {SnapshotResult::Loaded, SnapshotResult::Saved});
         require(file_identity(custom_save) != custom_file, "F5 writes the selected directory.");
         require(file_identity(save_) == legacy_file, "F5 leaves the legacy save in place.");
         auto restored = load_world(custom_save, error);
         if (!restored) throw std::runtime_error(error);
         require(restored->step == checkpoint.step, "F9 loads the selected directory.");
+
+        auto blocked = options_;
+        blocked.save_directory = options_.data_directory / "blocked saves";
+        const auto destination = blocked.save_directory / save_.filename();
+        require(fs::create_directories(destination), "A directory at the save path blocks both actions.");
+        check_results(blocked, {SnapshotResult::LoadFailed, SnapshotResult::SaveFailed});
+        require(fs::is_directory(destination), "A failed F5 leaves the blocked destination intact.");
     }
 
     World start;
@@ -298,7 +325,7 @@ int main(int argc, char** argv) {
         check(replay);
         replay.check_save_directory();
         if (argc == 1) fs::remove_all(directory);
-        std::cout << "PASS 19 public 2D pointer checkpoints, live resize, and F9/F5 with default and separate save directories\n";
+        std::cout << "PASS 19 public 2D pointer checkpoints, live resize, and F9/F5 paths and results\n";
     } catch (const std::exception& error) {
         std::cerr << "classic_pointer_test: " << error.what() << '\n';
         return 1;

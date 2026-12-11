@@ -483,6 +483,7 @@ std::unique_ptr<host::Session> open_launch_session(host::LaunchOptions& options,
                persistWindowMode:(BOOL)persistWindowMode;
 - (void)toggleWindowMode:(id)sender;
 - (void)start;
+- (void)showSnapshotResult:(host::SnapshotResult)result;
 - (void)makeInitialWindowKeyIfActive;
 - (void)detach;
 - (BOOL)startDisplayLink;
@@ -550,6 +551,9 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     CoastalGameCanvas* _canvas;
     CoastalFrameView* _surface;
     NSMenuItem* _fullscreenItem;
+    NSString* _snapshotBaseTitle;
+    NSString* _snapshotResultTitle;
+    NSTimer* _snapshotResultTimer;
     id _displayShortcutMonitor;
 #ifdef COASTAL_FIXTURE_REPLAY
     CoastalFixtureInputProbe* _fixtureInputProbe;
@@ -657,6 +661,13 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)start {
+    if (!_stressWindow) {
+        __weak CoastalAppDelegate* target = self;
+        _session->set_snapshot_result_handler([target](host::SnapshotResult result) {
+            __weak CoastalAppDelegate* owner = target;
+            dispatch_async(dispatch_get_main_queue(), ^{ [owner showSnapshotResult:result]; });
+        });
+    }
 #ifdef COASTAL_FIXTURE_REPLAY
     if (host::fixture_input::enabled()) {
         __weak CoastalFrameView* surface = _surface;
@@ -671,6 +682,36 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     _initialWindowNeedsKey = YES;
     [self publishDisplayMetrics];
     [self makeInitialWindowKeyIfActive];
+}
+
+- (void)clearSnapshotResult {
+    [_snapshotResultTimer invalidate];
+    _snapshotResultTimer = nil;
+    if ([_window.title isEqual:_snapshotResultTitle]) _window.title = _snapshotBaseTitle;
+    _snapshotBaseTitle = nil;
+    _snapshotResultTitle = nil;
+}
+
+- (void)showSnapshotResult:(host::SnapshotResult)result {
+    if (_stopped || !_window) return;
+    NSString* label;
+    switch (result) {
+        case host::SnapshotResult::Saved: label = @"Saved"; break;
+        case host::SnapshotResult::SaveFailed: label = @"Save failed"; break;
+        case host::SnapshotResult::Loaded: label = @"Loaded"; break;
+        case host::SnapshotResult::LoadFailed: label = @"Load failed"; break;
+        default: return;
+    }
+    if (![_window.title isEqual:_snapshotResultTitle]) _snapshotBaseTitle = _window.title;
+    _snapshotResultTitle = [NSString stringWithFormat:@"%@ · %@", label, _snapshotBaseTitle];
+    _window.title = _snapshotResultTitle;
+    [_snapshotResultTimer invalidate];
+    __weak CoastalAppDelegate* target = self;
+    _snapshotResultTimer = [NSTimer timerWithTimeInterval:3.0 repeats:NO block:^(NSTimer* timer) {
+        CoastalAppDelegate* owner = target;
+        if (owner && timer == owner->_snapshotResultTimer) [owner clearSnapshotResult];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_snapshotResultTimer forMode:NSRunLoopCommonModes];
 }
 
 - (void)makeInitialWindowKeyIfActive {
@@ -876,6 +917,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 }
 
 - (void)dealloc {
+    [_snapshotResultTimer invalidate];
     [self stopDisplayLink];
 }
 
@@ -985,6 +1027,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
     if (_stopped) return;
     _stopped = YES;
     _status = status;
+    [self clearSnapshotResult];
     [self suspendPointerInput];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(makeInitialWindowKeyIfActive) object:nil];
     [_timer invalidate];
@@ -1069,6 +1112,7 @@ void notify_waiting_display(const std::shared_ptr<DisplayPulseState>& state) {
 
 - (void)detach {
     _stopped = YES;
+    [self clearSnapshotResult];
 #ifdef COASTAL_FIXTURE_REPLAY
     [_fixtureInputProbe stop];
 #endif

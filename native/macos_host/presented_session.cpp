@@ -119,6 +119,11 @@ public:
             notify_ready(notify);
         }catch(...){fail(std::current_exception());}
     }
+    void set_snapshot_result_handler(SnapshotResultHandler handler) noexcept override {
+        enqueue([handler = std::move(handler)](host::Session& session) mutable {
+            session.set_snapshot_result_handler(std::move(handler));
+        });
+    }
     std::shared_ptr<const coastal::rts::view3d::TerrainMesh> terrain_for_metal()override{
         return terrain_;
     }

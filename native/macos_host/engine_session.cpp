@@ -195,6 +195,10 @@ public:
         }
     }
 
+    void set_snapshot_result_handler(SnapshotResultHandler handler) noexcept override {
+        snapshot_result_handler_ = std::move(handler);
+    }
+
     void key_event(KeyEvent event) noexcept override {
         try {
             if (event.phase != KeyEvent::Phase::Down) return;
@@ -208,7 +212,7 @@ public:
             }
             if (pan_key(event.key_code) || event.repeat || stress_) return;
             if (event.key_code == 96 || event.key_code == 101) {
-                save_or_load(event.key_code == 96);
+                report_snapshot_result(event.key_code == 96);
             } else if (event.characters_ignoring_modifiers.size() == 1) {
                 handle_character(event.characters_ignoring_modifiers.front(), event.modifiers);
             }
@@ -553,16 +557,27 @@ private:
         world_.apply(command);
     }
 
-    void save_or_load(bool save) {
+    void report_snapshot_result(bool save) {
+        auto result = save ? SnapshotResult::SaveFailed : SnapshotResult::LoadFailed;
+        try {
+            result = save_or_load(save);
+        } catch (const std::exception& error) {
+            std::cerr << "CoastalHost input: " << error.what() << '\n';
+        }
+        if (snapshot_result_handler_) snapshot_result_handler_(result);
+    }
+
+    SnapshotResult save_or_load(bool save) {
         std::string error;
         if (save) {
-            if (!save_world(save_path_, world_, error)) std::cerr << "CoastalHost save: " << error << '\n';
-            return;
+            if (save_world(save_path_, world_, error)) return SnapshotResult::Saved;
+            std::cerr << "CoastalHost save: " << error << '\n';
+            return SnapshotResult::SaveFailed;
         }
         auto loaded = load_world(save_path_, error);
         if (!loaded) {
             std::cerr << "CoastalHost load: " << error << '\n';
-            return;
+            return SnapshotResult::LoadFailed;
         }
         auto navigation = Navigator(threads_, audit_);
         auto terrain = metal_scene_ready_ ? view3d::make_terrain_mesh(loaded->map) : nullptr;
@@ -574,6 +589,7 @@ private:
         build_kind_.reset();
         rally_mode_ = false;
         input_focus_lost();
+        return SnapshotResult::Loaded;
     }
 
     World world_;
@@ -586,6 +602,7 @@ private:
     int height_ = initial_raster.height;
     const Viewport raster_budget_;
     std::filesystem::path save_path_;
+    SnapshotResultHandler snapshot_result_handler_;
     unsigned threads_;
     bool audit_;
     bool stress_;
