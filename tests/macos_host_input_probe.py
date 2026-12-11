@@ -53,19 +53,17 @@ def read_route(rows, one, process):
             "Fixture window changed or startup timed out")
     launched, stable, created, begin, enqueued, monitor, view, dispatch, exit_at = map(
         host_ns, (launched, stable, created, begin, enqueued, monitor, view, dispatch, exit_at))
-    # Older receipts carry only main-entry and did not run a separate activator.
-    if len(stages) != 1 or "activationReturncode" in process:
-        action, activation_pid = one("FIXTURE_ACTIVATION").split()
-        require(process.get("activationReturncode") == 0 and action in ("already-active", "requested")
-                and int(activation_pid) == recorded_pid and not rows("FIXTURE_ACTIVATION_FAILED"),
-                "Fixture activation disagrees with the process receipt")
-        require(tuple(row[0] for row in stages) == STARTUP_STAGES
-                and all(len(row) == 3 and int(row[2]) == recorded_pid for row in stages),
-                "Startup stages did not complete for the measured process")
-        stage_times = [host_ns(row[1]) for row in stages]
-        require(stage_times == sorted(stage_times) and stage_times[6] <= stable
-                and enqueued <= stage_times[7] <= monitor and stage_times[8] >= exit_at,
-                "Startup stage times disagree with the window and input route")
+    action, activation_pid = one("FIXTURE_ACTIVATION").split()
+    require(process.get("activationReturncode") == 0 and action in ("already-active", "requested")
+            and int(activation_pid) == recorded_pid and not rows("FIXTURE_ACTIVATION_FAILED"),
+            "Fixture activation disagrees with the process receipt")
+    require(tuple(row[0] for row in stages) == STARTUP_STAGES
+            and all(len(row) == 3 and int(row[2]) == recorded_pid for row in stages),
+            "Startup stages did not complete for the measured process")
+    stage_times = [host_ns(row[1]) for row in stages]
+    require(stage_times == sorted(stage_times) and stage_times[6] <= stable
+            and enqueued <= stage_times[7] <= monitor and stage_times[8] >= exit_at,
+            "Startup stage times disagree with the window and input route")
     marker = int(marker) * 1000
     require(0 < marker < launched <= stable <= created - 800_000_000
             and 30 * NS_PER_SECOND < created - marker < 32 * NS_PER_SECOND
