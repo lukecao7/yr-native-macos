@@ -23,7 +23,7 @@ struct Control{
     std::mutex mutex;std::condition_variable changed;
     bool entered=false,released=false,fail_frame=false;
     std::string key;bool scene=false;std::size_t terrain_calls=0;
-    std::thread::id terrain_thread,frame_thread;
+    std::thread::id terrain_thread,frame_thread,input_thread;
     std::thread::id clock_thread;
     std::size_t clock_samples=0,clock_starts=0;
     std::chrono::nanoseconds elapsed{}, last_elapsed{};
@@ -67,7 +67,12 @@ public:
     }
     void pointer_event(host::PointerEvent)noexcept override{}
     void scene_available(bool ready)noexcept override{std::lock_guard lock(state_->mutex);state_->scene=ready;}
-    void key_event(host::KeyEvent event)noexcept override{std::lock_guard lock(state_->mutex);state_->key=event.characters;}
+    void key_event(host::KeyEvent event) noexcept override {
+        std::lock_guard lock(state_->mutex);
+        state_->input_thread = std::this_thread::get_id();
+        state_->key = event.characters;
+        state_->changed.notify_all();
+    }
     std::optional<host::Frame> advance_frame()override{
         {
             std::unique_lock lock(state_->mutex);
@@ -329,6 +334,43 @@ void wall_clock_backpressure() {
     require(wait_frame(*session).commit.index == 1, "Second queued commit was skipped");
     require(wait_frame(*session).commit.index == 2, "Released FIFO lost its next commit");
 }
+void full_wall_clock_queue_accepts_input() {
+    auto state = std::make_shared<Control>();
+    state->released = true;
+    auto session = host::make_presented_session(std::make_unique<Fake>(state, 5s),
+                                               host::ProducerPacing::WallClockBackpressure);
+    (void)session->advance_frame();
+    {
+        std::unique_lock lock(state->mutex);
+        require(state->changed.wait_for(lock, 2s, [&] { return state->clock_samples == 2; }),
+                "Window did not prepare both frames");
+    }
+    send_key(*session, "first");
+    {
+        std::unique_lock lock(state->mutex);
+        require(state->changed.wait_for(lock, 2s, [&] { return state->key == "first"; }),
+                "Full window queue blocked input until the next display read");
+        require(state->input_thread == state->frame_thread && state->clock_samples == 2,
+                "Input advanced the clock or moved off the frame producer");
+    }
+    session->reset_frame_elapsed();
+    send_key(*session, "after-resume");
+    {
+        std::unique_lock lock(state->mutex);
+        require(!state->changed.wait_for(lock, 30ms, [&] { return state->key != "first"; }),
+                "An input overtook a pending clock reset");
+    }
+    auto first = wait_frame(*session);
+    auto second = wait_frame(*session);
+    auto third = wait_frame(*session);
+    require(first.commit.index == 0 && first.rgba.front() == 1 &&
+            second.commit.index == 1 && second.scene && second.scene->step == 1 &&
+            third.commit.index == 2, "Dispatch changed the queue contents or frame order");
+    std::lock_guard lock(state->mutex);
+    require(state->key == "after-resume" && state->camera_resets == 1 && state->clock_starts == 2,
+            "Resume lost the pending key or reset the clock more than once");
+}
+
 void empty_wall_clock_session_waits_for_input() {
     auto state = std::make_shared<Control>();
     state->released = true;
@@ -678,7 +720,8 @@ int main(){try{
     immutable_frames_and_inputs();borrowed_target_frames();producer_error();
     finish_inputs_before_first_frame();finish_inputs_with_full_ready_frames();
     finish_inputs_with_worker_batch_and_retained_frames();failed_producer_does_not_finish_queued_inputs();
-    elapsed_time_belongs_to_the_producer();wall_clock_backpressure();empty_wall_clock_session_waits_for_input();
+    elapsed_time_belongs_to_the_producer();wall_clock_backpressure();full_wall_clock_queue_accepts_input();
+    empty_wall_clock_session_waits_for_input();
     display_camera_samples_follow_fifo_slots();camera_clock_belongs_to_the_default_presented_session();
     revoked_handler_does_not_receive_a_later_publication();queued_ready_notifications_do_not_retain_a_closed_host();
     dynamic_viewport_resize_tracks_fifo();diagnostic_failure();
