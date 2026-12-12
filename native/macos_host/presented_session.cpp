@@ -167,7 +167,10 @@ public:
         }catch(...){fail(std::current_exception());}
     }
     void input_focus_lost()noexcept override{enqueue([this](host::Session& s){s.input_focus_lost();control_secondary_click_.store(s.maps_control_left_to_secondary_click(),std::memory_order_release);});}
-    void reset_frame_elapsed() noexcept override { reset_clock_.store(true,std::memory_order_release); }
+    void reset_frame_elapsed() noexcept override {
+        std::lock_guard lock(mutex_);
+        reset_clock_ = true;
+    }
     void observe_display_pulse(host::FrameClock::time_point pulse) noexcept override {
         std::lock_guard lock(mutex_);
         camera_clock_.observe(pulse);
@@ -263,17 +266,25 @@ private:
                 std::optional<host::FrameClock::time_point> camera_sample;
                 bool reset_elapsed = false;
                 bool final_input_batch = false;
+                bool input_only = false;
                 {
                     std::unique_lock lock(mutex_);
                     if(ready_.size()>=ready_limit)++full_waits_;
-                    condition_.wait(lock,[&]{return stop_rendering() || ready_.size()<ready_limit;});
+                    condition_.wait(lock, [&] {
+                        // Preserve the resume boundary. A pending reset precedes
+                        // both input dispatch and sampling the next frame.
+                        return stop_rendering() || ready_.size() < ready_limit ||
+                            (pacing_ == ProducerPacing::WallClockBackpressure &&
+                             !reset_clock_ && !inputs_.empty());
+                    });
                     if (!stop_rendering() && pacing_ == ProducerPacing::RuntimeInterval)
                         condition_.wait_until(lock, due, stop_rendering);
                     if (state_ == ProducerState::Stopping) return;
                     inputs.swap(inputs_);
                     final_input_batch = state_ == ProducerState::FinishingInputs;
-                    if (!final_input_batch) {
-                        reset_elapsed = reset_clock_.exchange(false,std::memory_order_acq_rel);
+                    input_only = ready_.size() >= ready_limit;
+                    if (!final_input_batch && !input_only) {
+                        reset_elapsed = std::exchange(reset_clock_, false);
                         if (reset_elapsed) camera_clock_.reset();
                         camera_sample = camera_clock_.sample(host::FrameClock::now(), interval_, ready_limit);
                     }
@@ -285,6 +296,9 @@ private:
                 }
                 for(auto& event:inputs)event(*session_);
                 if (final_input_batch) return;
+                // The producer owns input even while the display holds both
+                // frames. Only a free slot may advance the simulation clock.
+                if (input_only) continue;
                 const auto current_viewport=session_->viewport();
                 const std::size_t frame_bytes=std::size_t(current_viewport.width)*current_viewport.height*4;
                 std::shared_ptr<Packet> packet;
@@ -351,7 +365,7 @@ private:
     const bool snapshot_files_;
     std::atomic<bool> software_cursor_;
     std::atomic<bool> control_secondary_click_;
-    std::atomic<bool> reset_clock_{false};
+    bool reset_clock_ = false; // Protected by mutex_ together with inputs_.
     DisplayCameraClock camera_clock_;
     mutable std::mutex mutex_;
     std::condition_variable condition_;
