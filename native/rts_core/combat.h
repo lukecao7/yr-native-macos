@@ -106,6 +106,13 @@ public:
     // house, and a foot position or whole_cell.
     void set_transient_occupancy(std::span<const MobileOccupant>);
     bool transient_occupied(Cell cell, EntityId ignore = no_entity) const noexcept;
+    // A known unique owner, no_entity for a clear cell, or no value for an
+    // ambiguous/unknown owner or a cell outside the prepared snapshot.
+    std::optional<EntityId> prepared_unique_transient_owner(Cell cell) const noexcept;
+    // Complete distinct, known owners of a shared cell in increasing ID order.
+    // Empty means no small complete list is available. A caller may still need
+    // to scan all bodies. Borrowed until the next successful preparation.
+    std::span<const EntityId> prepared_shared_transient_owners(Cell cell) const noexcept;
     // Replaces derived active segments. prepare() validates one-cell adjacent
     // endpoints and publishes them. Only strict interior line crossings are
     // blocked; mobile side cells retain ordinary side-around semantics.
@@ -151,7 +158,14 @@ private:
         bool blocked_for_all = false;
         bool blocks_completion = false;
         SubcellOccupancy slots;
+        std::uint16_t shared = 0;
     };
+    // Only shared cells need overflow storage. Keep the ordinary cell compact.
+    struct SharedOwners {
+        std::array<EntityId, 3> ids{};
+        unsigned count = 0;
+    };
+    void add_shared_owner(TransientCell&, EntityId);
     struct SegmentCell {
         std::array<EntityId, 2> owner{};
         std::array<bool, 2> blocked_for_all{};
@@ -184,6 +198,7 @@ private:
     navigation::FlowCache cache_;
     std::vector<MobileOccupant> transient_occupants_;
     std::vector<TransientCell> transient_cells_;
+    std::vector<SharedOwners> shared_owners_;
     std::vector<int> transient_touched_;
     std::vector<MobileSegment> transient_segments_;
     std::vector<EntityId> transient_active_owners_;
