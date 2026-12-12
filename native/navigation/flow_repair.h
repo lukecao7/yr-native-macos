@@ -67,7 +67,14 @@ inline void for_masked_flow_neighbour(int width,const std::vector<unsigned char>
     const std::array<int,8> offset{-width-1,-width,-width+1,-1,1,width-1,width,width+1};
     constexpr std::array cost{flow_diagonal_cost,flow_cardinal_cost,flow_diagonal_cost,flow_cardinal_cost,
         flow_cardinal_cost,flow_diagonal_cost,flow_cardinal_cost,flow_diagonal_cost};
-    for(unsigned bit=0;bit<8;++bit)if(mask&(1U<<bit))visit(cell+offset[bit],cost[bit]);
+    // Constant indices let the distance builder select the cardinal or
+    // diagonal queue at compile time. Keep the original NW-to-SE order.
+    const auto visit_bit=[&](unsigned bit) {
+        if(mask&(1U<<bit))visit(cell+offset[bit],cost[bit]);
+    };
+    visit_bit(0); visit_bit(1); visit_bit(2);
+    visit_bit(3);               visit_bit(4);
+    visit_bit(5); visit_bit(6); visit_bit(7);
 }
 
 // Repair an already exact distance field after a small batch of topology
