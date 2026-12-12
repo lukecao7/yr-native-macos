@@ -100,8 +100,29 @@ std::string quote(const std::string& text) {
     for(char c:text){if(c=='\"'||c=='\\')out+='\\';if(c=='\n')out+="\\n";else out+=c;}
     return out+'\"';
 }
+bool all_neighbour_masks_match() {
+    // Exercise the byte decoder independently of which masks a particular
+    // map generates. The center is interior, so all offsets are valid.
+    constexpr int width=11,center=3*width+5;
+    std::vector<unsigned char> masks(width*7,0);
+    for(unsigned mask=0;mask<256;++mask) {
+        masks[center]=static_cast<unsigned char>(mask);
+        std::vector<std::pair<int,std::int32_t>> expected,actual;
+        unsigned bit=0;
+        for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx) {
+            if(!dx&&!dy)continue;
+            if(mask&(1U<<bit))expected.emplace_back(center+dy*width+dx,dx&&dy?1414:1000);
+            ++bit;
+        }
+        coastal::navigation::detail::for_masked_flow_neighbour(width,masks,center,
+            [&](int next,std::int32_t cost){actual.emplace_back(next,cost);});
+        if(actual!=expected)return false;
+    }
+    return true;
+}
 void run() {
     std::string error;
+    check("All 256 neighbour masks preserve cell order and edge costs",all_neighbour_masks_match());
     {
         constexpr int width=17,height=19;
         auto grid=map_grid(width,height);
