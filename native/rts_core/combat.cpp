@@ -592,6 +592,32 @@ bool Navigator::prepared_step_allowed(EntityId owner, Cell next) const noexcept 
     return true;
 }
 
+void Navigator::add_shared_owner(TransientCell& cell, EntityId id) {
+    // A zero index on a blocked cell deliberately retains the full scan for
+    // unknown owners, crowded cells or an exhausted index. Never truncate.
+    if (!id || !cell.owner) {
+        cell.shared = 0;
+        return;
+    }
+    if (!cell.blocked_for_all) {
+        if (shared_owners_.size() == std::numeric_limits<std::uint16_t>::max()) return;
+        shared_owners_.push_back({{cell.owner}, 1});
+        cell.shared = static_cast<std::uint16_t>(shared_owners_.size());
+    }
+    if (!cell.shared) return;
+    auto& row = shared_owners_[cell.shared - 1];
+    unsigned i = 0;
+    while (i < row.count && row.ids[i] < id) ++i;
+    if (i < row.count && row.ids[i] == id) return;
+    if (row.count == row.ids.size()) {
+        cell.shared = 0;
+        return;
+    }
+    for (auto j = row.count; j > i; --j) row.ids[j] = row.ids[j - 1];
+    row.ids[i] = id;
+    ++row.count;
+}
+
 void Navigator::prepare_transient(const Map& map) {
     if (transient_cells_.size() != map.tiles.size()) {
         transient_cells_.assign(map.tiles.size(), {});
@@ -599,15 +625,22 @@ void Navigator::prepare_transient(const Map& map) {
         for (const int index : transient_touched_) transient_cells_[index] = {};
     }
     transient_touched_.clear();
+    shared_owners_.clear();
     for (const auto& occupant : transient_occupants_) {
         const int index = map.index(occupant.cell);
         auto& cell = transient_cells_[index];
         cell.slots.add(occupant.owner ? occupant.subcell : whole_cell, occupant.side);
         if (cell.owner == no_entity && !cell.blocked_for_all) transient_touched_.push_back(index);
         cell.blocks_completion = cell.blocks_completion || occupant.blocks_completion;
-        if (occupant.owner == no_entity) cell.blocked_for_all = true;
-        else if (cell.owner == no_entity && !cell.blocked_for_all) cell.owner = occupant.owner;
-        else if (cell.owner != occupant.owner) cell.blocked_for_all = true;
+        if (occupant.owner == no_entity) {
+            cell.shared = 0;
+            cell.blocked_for_all = true;
+        } else if (cell.owner == no_entity && !cell.blocked_for_all) {
+            cell.owner = occupant.owner;
+        } else if (cell.owner != occupant.owner) {
+            add_shared_owner(cell, occupant.owner);
+            cell.blocked_for_all = true;
+        }
     }
     if (transient_segment_cells_.size() != map.tiles.size()) {
         transient_segment_cells_.assign(map.tiles.size(), {});
@@ -659,6 +692,23 @@ bool Navigator::transient_occupied(Cell cell, EntityId ignore) const noexcept {
         transient_cells_.empty()) return false;
     const auto& occupancy = transient_cells_[cell.y * width_ + cell.x];
     return occupancy.blocked_for_all || (occupancy.owner != no_entity && occupancy.owner != ignore);
+}
+
+std::optional<EntityId> Navigator::prepared_unique_transient_owner(Cell cell) const noexcept {
+    if (cell.x < 0 || cell.y < 0 || cell.x >= width_ || cell.y >= height_ ||
+        transient_cells_.empty()) return std::nullopt;
+    const auto& occupancy = transient_cells_[cell.y * width_ + cell.x];
+    if (occupancy.blocked_for_all) return std::nullopt;
+    return occupancy.owner;
+}
+
+std::span<const EntityId> Navigator::prepared_shared_transient_owners(Cell cell) const noexcept {
+    if (cell.x < 0 || cell.y < 0 || cell.x >= width_ || cell.y >= height_ ||
+        transient_cells_.empty()) return {};
+    const auto shared = transient_cells_[cell.y * width_ + cell.x].shared;
+    if (!shared) return {};
+    const auto& row = shared_owners_[shared - 1];
+    return {row.ids.data(), row.count};
 }
 
 SubcellOccupancy Navigator::prepared_slots(Cell cell) const noexcept {
