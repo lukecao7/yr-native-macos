@@ -1,5 +1,7 @@
 # YR Native for macOS
 
+> **项目归档说明（2026-12-17）：** 自研 macOS 原生版本已迭代至 `R46 RC62`（累计关闭 1,258 项问题，达成 1,200 单位多核 60 帧稳定运行）并正式归档停止独立维护。经实机对比评估，开源 Rust 重写引擎 [VERA20K](https://github.com/YuriPlanet/vera20k) 已较好地覆盖了原版操作还原、Apple 芯片原生运行与大兵团性能目标。后续精力将转向与 VERA20K 社区生态合作（自适应 AI、3D 渲染等方向）。本仓库已公开的通用网格导航、多核剖析、macOS 宿主组件及完整开发记录保留开源供参考。
+
 EA has not endorsed and does not support this product.
 
 我们想让玩家在 Mac 上按熟悉的 Windows 操作和规则玩《命令与征服：红色警戒 2 — 尤里的复仇》，也想让上千个单位同时作战时依然流畅。欢迎做过即时战略游戏、熟悉 macOS，或愿意写下第一个回归用例的朋友一起参与。
